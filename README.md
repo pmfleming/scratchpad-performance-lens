@@ -126,9 +126,11 @@ Capacity and resource samples retain controls before and after each independent
 probe launch (including fixture setup). The review uses complete local controls
 for each dependency; older artifacts fall back to the producer-wide interval.
 Missing or noisy local controls cannot establish a stable promise. Whole-run
-baseline acceptance retains its producer-wide checks. Control revision 2 warms
-the fixed hash workload for 20 ms before seven samples; noise thresholds and
-application budgets are unchanged.
+baseline acceptance retains its producer-wide checks. Control revision 3 warms
+the fixed hash workload for 100 ms before seven batches of 16 hashes; noise
+thresholds and application budgets are unchanged. Hash controls assess CPU
+and timer variation. Disk-commit variability still needs phase-level inspection
+and repeated runs, including a comparison against the previous code.
 
 Resource artifacts include `scaling_diagnostics`: observed median time per unit
 and adjacent workload multipliers, separated by unit and measurement scope.
