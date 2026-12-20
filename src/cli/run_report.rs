@@ -2,7 +2,7 @@
 use super::{MeasureOptions, ProducerSpec};
 use crate::artifacts::measure_run::{
     MachineLockRecord, MeasureRunArtifact, PhaseSpan, ProducerRun, ProducerStatus, RunStatus,
-    SourceCheck, SCHEMA_VERSION,
+    SourceCheck, StoreRecord, SCHEMA_VERSION,
 };
 use crate::phases;
 use anyhow::Result;
@@ -122,9 +122,28 @@ impl RunReport {
         self.save()
     }
 
-    pub(super) fn abort(&mut self, error: &anyhow::Error) -> Result<()> {
+    /// Records why the run stopped; `complete` follows.
+    pub(super) fn record_error(&mut self, error: &anyhow::Error) {
         self.payload.error = Some(format!("{error:#}"));
-        self.complete(false)
+    }
+
+    /// Records the run store's state without saving: `complete` saves it.
+    pub(super) fn set_store(&mut self, store: StoreRecord) {
+        self.payload.store = Some(store);
+    }
+
+    /// Records the run store's state and saves.
+    pub(super) fn store(&mut self, store: StoreRecord) -> Result<()> {
+        self.set_store(store);
+        self.save()
+    }
+
+    pub(super) fn payload(&self) -> &MeasureRunArtifact {
+        &self.payload
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.path
     }
 
     /// Spans closed outside any producer belong to the run, as do the

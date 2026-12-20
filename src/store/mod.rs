@@ -27,6 +27,7 @@ mod record;
 pub(crate) mod schema;
 mod seal;
 pub(crate) mod selection;
+pub(crate) mod writer;
 
 /// `PRAGMA application_id` of a performance store ("SPLS").
 pub(crate) const APPLICATION_ID: i64 = 0x5350_4c53;
@@ -83,6 +84,8 @@ pub(crate) struct Store {
     _database: Database,
     path: PathBuf,
     access: Access,
+    /// How long a write waits for another process's transaction.
+    busy: Duration,
     /// Steps recorded in the file when it was opened, newest last.
     pub(crate) applied: Vec<schema::Applied>,
 }
@@ -126,6 +129,7 @@ impl Store {
             _database: database,
             path: path.to_path_buf(),
             access: Access::ReadWrite,
+            busy: BUSY_TIMEOUT,
             applied: Vec::new(),
         };
         store.claim(create)?;
@@ -133,8 +137,8 @@ impl Store {
         match schema::plan(steps, &store.applied)? {
             schema::Plan::Current => {}
             schema::Plan::Newer { .. } => store.access = Access::ReadOnly,
-            schema::Plan::Extend(missing) if create => {
-                store.apply(&missing)?;
+            schema::Plan::Extend(_) if create => {
+                store.extend(steps)?;
                 store.applied = store.read_applied()?;
             }
             schema::Plan::Extend(missing) => bail!(
@@ -156,24 +160,15 @@ impl Store {
 
     /// Marks an empty file as a performance store; refuses any other database.
     fn claim(&self, create: bool) -> Result<()> {
-        let application_id = self.integer("PRAGMA application_id", Vec::new())?;
-        if application_id == APPLICATION_ID {
+        if self.is_store(create)? {
             return Ok(());
         }
-        let objects = self.integer("SELECT COUNT(*) FROM sqlite_schema", Vec::new())?;
-        if application_id != 0 || objects > 0 {
-            bail!(
-                "{} is not a splens performance store (application_id {application_id:#x}); it is left as it is",
-                self.path.display()
-            );
-        }
-        if !create {
-            bail!(
-                "{} is an empty database, not a store yet",
-                self.path.display()
-            );
-        }
+        // Decide again inside the write transaction: another process may be
+        // creating the store at the same moment.
         self.transaction(|store| {
+            if store.is_store(create)? {
+                return Ok(());
+            }
             store.execute(
                 "CREATE TABLE store_schema(version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, \
                  applied_at REAL NOT NULL, lens_version TEXT NOT NULL) STRICT",
@@ -197,6 +192,29 @@ impl Store {
         })
     }
 
+    /// Whether the file is a store already; `false` for an empty file that
+    /// may become one (`create`), an error for any other database.
+    fn is_store(&self, create: bool) -> Result<bool> {
+        let application_id = self.integer("PRAGMA application_id", Vec::new())?;
+        if application_id == APPLICATION_ID {
+            return Ok(true);
+        }
+        let objects = self.integer("SELECT COUNT(*) FROM sqlite_schema", Vec::new())?;
+        if application_id != 0 || objects > 0 {
+            bail!(
+                "{} is not a splens performance store (application_id {application_id:#x}); it is left as it is",
+                self.path.display()
+            );
+        }
+        if !create {
+            bail!(
+                "{} is an empty database, not a store yet",
+                self.path.display()
+            );
+        }
+        Ok(false)
+    }
+
     fn read_applied(&self) -> Result<Vec<schema::Applied>> {
         self.rows(
             "SELECT version, checksum FROM store_schema ORDER BY version",
@@ -213,11 +231,17 @@ impl Store {
         .collect()
     }
 
-    /// Applies `steps` in one transaction. Onto a store that already holds
-    /// steps only additive ones are applied: history is never rewritten.
-    fn apply(&self, steps: &[schema::Step]) -> Result<()> {
-        if !self.applied.is_empty() {
-            for step in steps {
+    /// Applies the steps of `steps` the store lacks, in one transaction that
+    /// decides again what is missing (another process may be adding them).
+    /// Onto a store that already holds steps only additive ones are
+    /// applied: history is never rewritten.
+    fn extend(&self, steps: &[schema::Step]) -> Result<()> {
+        self.transaction(|store| {
+            let applied = store.read_applied()?;
+            let schema::Plan::Extend(missing) = schema::plan(steps, &applied)? else {
+                return Ok(());
+            };
+            for step in missing.iter().filter(|_| !applied.is_empty()) {
                 if let Err(statement) = schema::additive(step.sql) {
                     bail!(
                         "schema step {} does not only add (`{statement}`); it needs a migration",
@@ -225,9 +249,7 @@ impl Store {
                     );
                 }
             }
-        }
-        self.transaction(|store| {
-            for step in steps {
+            for step in &missing {
                 block_on(store.connection.execute_batch(step.sql))
                     .with_context(|| format!("applying schema step {}", step.version))?;
                 store.execute(
@@ -251,7 +273,7 @@ impl Store {
             bail!("{} is open for reading only", self.path.display());
         }
         block_on(self.connection.execute("BEGIN IMMEDIATE", ()))
-            .map_err(|error| busy(&self.path, error))?;
+            .map_err(|error| busy(&self.path, self.busy, error))?;
         match work(self) {
             Ok(value) => {
                 block_on(self.connection.execute("COMMIT", ()))
@@ -316,7 +338,7 @@ impl Store {
 }
 
 /// Explains a refused write: who else may hold the store.
-fn busy(path: &Path, error: turso::Error) -> anyhow::Error {
+fn busy(path: &Path, waited: Duration, error: turso::Error) -> anyhow::Error {
     let holders = host::holders(path);
     let who = if holders.is_empty() {
         "no other process holding it was found".to_owned()
@@ -324,9 +346,9 @@ fn busy(path: &Path, error: turso::Error) -> anyhow::Error {
         format!("held by {}", holders.join("; "))
     };
     anyhow::anyhow!(
-        "the store {} stayed busy for {}s ({error}); {who}",
+        "the store {} stayed busy for {:.1}s ({error}); {who}",
         path.display(),
-        BUSY_TIMEOUT.as_secs()
+        waited.as_secs_f64()
     )
 }
 

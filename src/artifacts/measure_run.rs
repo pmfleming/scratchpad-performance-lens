@@ -62,6 +62,9 @@ pub struct MeasureRunArtifact {
     /// Whether the sources stayed as the run found them after its builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_check: Option<SourceCheck>,
+    /// Where the run's rows went in the run store, and whether they all did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<StoreRecord>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
@@ -116,6 +119,9 @@ pub enum PhaseKind {
     ArtifactWrite,
     /// Writing a provenance sidecar or run manifest.
     Provenance,
+    /// Opening the run store or writing a producer's rows to it, between
+    /// producers and never inside a timed interval.
+    StoreWrite,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
@@ -234,4 +240,28 @@ pub struct MachineLockRecord {
     /// process.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inherited_from: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoreStatus {
+    /// The run is writing its rows.
+    Recording,
+    /// Every row of the run is in the store, sealed.
+    Written,
+    /// A store write failed: the JSON files are complete, the store is not.
+    Failed,
+}
+
+/// The run's rows in the run store. The JSON files stay the source of truth;
+/// a failed store write changes no verdict but fails the run.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+pub struct StoreRecord {
+    pub path: String,
+    /// The run's id in the store, once its row exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    pub status: StoreStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }

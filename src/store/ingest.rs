@@ -262,6 +262,29 @@ fn sample_row(value: &Value, pointer: String) -> SampleRow {
     }
 }
 
+/// Criterion's batches for one case from its `sample.json`: each sample is
+/// `iters` iterations taking `times` nanoseconds in all.
+pub(crate) fn criterion_samples(sample: &Value, pointer: &str) -> Vec<SampleRow> {
+    let iterations = sample["iters"].as_array().into_iter().flatten();
+    let times = sample["times"].as_array().into_iter().flatten();
+    iterations
+        .zip(times)
+        .enumerate()
+        .map(|(index, (iterations, time))| {
+            let iterations = iterations.as_f64();
+            SampleRow {
+                repetition: Some(index as i64),
+                elapsed_ns: iterations
+                    .filter(|count| *count > 0.0)
+                    .and_then(|count| time.as_f64().map(|total| total / count)),
+                iterations,
+                pointer: format!("{pointer}#{index}"),
+                ..SampleRow::default()
+            }
+        })
+        .collect()
+}
+
 /// One gate's verdict as the review computed it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GateRow {
@@ -312,7 +335,7 @@ pub(crate) fn outcomes(review: &Value) -> (Vec<GateRow>, Vec<PromiseRow>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{cases, outcomes};
+    use super::{cases, criterion_samples, outcomes};
     use serde_json::json;
 
     #[test]
@@ -356,6 +379,16 @@ mod tests {
             .summaries
             .contains(&("over_budget".into(), 0.0, None)));
         assert!(cases("speed_efficiency_report.json", &frames, &known).is_empty());
+    }
+
+    #[test]
+    fn criterion_batches_become_per_iteration_samples() {
+        let sample = json!({"iters": [2.0, 4.0], "times": [10.0, 40.0]});
+        let rows = criterion_samples(&sample, "criterion/a/1/new/sample.json");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].elapsed_ns, Some(10.0));
+        assert_eq!(rows[1].iterations, Some(4.0));
+        assert_eq!(rows[1].pointer, "criterion/a/1/new/sample.json#1");
     }
 
     #[test]

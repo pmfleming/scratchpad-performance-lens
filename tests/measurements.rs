@@ -7,6 +7,8 @@ fn splens() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_splens"));
     command
         .env("XDG_RUNTIME_DIR", lock_directory())
+        // A run store of its own: a test never touches the default one.
+        .env("XDG_STATE_HOME", lock_directory().join("state"))
         .env_remove("SPLENS_MACHINE_LOCK");
     command
 }
@@ -228,6 +230,7 @@ fn exercise_event_probes(root: &std::path::Path, target: &std::path::Path) -> an
         );
         let report: Value =
             serde_json::from_slice(&fs::read(root.join("target/analysis").join(file))?)?;
+        assert_stored(root, file)?;
         let rows = report["scenarios"].as_array().unwrap();
         if success {
             assert_eq!(rows.len(), 12);
@@ -335,5 +338,76 @@ fn unverified_criterion_cannot_supply_evidence_or_pass_fail_on_slow() -> anyhow:
             .join("target/analysis/search_speed.json.provenance.json"),
     )?)?;
     assert_eq!(provenance["status"], "failed");
+    Ok(())
+}
+
+/// The run that wrote `file` is in the run store: its files export byte for
+/// byte, and every case of the artifact has a row with its sample count
+/// and budget verdict.
+fn assert_stored(root: &std::path::Path, file: &str) -> anyhow::Result<()> {
+    let analysis = root.join("target/analysis");
+    let run: Value = serde_json::from_slice(&std::fs::read(analysis.join("measure_run.json"))?)?;
+    assert_eq!(run["store"]["status"], "written", "{}", run["store"]);
+    let run_id = run["store"]["run_id"].as_str().unwrap();
+    let out = tempfile::tempdir()?;
+    let export = splens()
+        .args(["db", "export", "--run", run_id, "--out"])
+        .arg(out.path())
+        .current_dir(root)
+        .output()?;
+    assert!(
+        export.status.success(),
+        "{}",
+        String::from_utf8_lossy(&export.stderr)
+    );
+    for name in [
+        "measure_run.json".to_owned(),
+        file.to_owned(),
+        format!("{file}.provenance.json"),
+    ] {
+        assert_eq!(
+            std::fs::read(out.path().join(&name))?,
+            std::fs::read(analysis.join(&name))?,
+            "{name}"
+        );
+    }
+    let query = splens()
+        .args([
+            "db",
+            "query",
+            &format!("SELECT case_id, sample_count, budget_status FROM case_result WHERE run_id = '{run_id}' ORDER BY case_id"),
+        ])
+        .current_dir(root)
+        .output()?;
+    let stored = String::from_utf8(query.stdout)?;
+    let report: Value = serde_json::from_slice(&std::fs::read(analysis.join(file))?)?;
+    let mut expected: Vec<String> = report["scenarios"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let samples: usize = row["samples"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|sample| {
+                    sample["raw_repetitions"]
+                        .as_array()
+                        .map_or(1, |raw| raw.len().max(1))
+                })
+                .sum();
+            let verdict = row["budget_status"].as_str().unwrap_or_default();
+            format!(
+                "{}\t{samples}\t{verdict}",
+                row["scenario"].as_str().unwrap()
+            )
+        })
+        .collect();
+    expected.sort();
+    assert_eq!(
+        stored.lines().skip(1).collect::<Vec<_>>(),
+        expected,
+        "{file}"
+    );
     Ok(())
 }

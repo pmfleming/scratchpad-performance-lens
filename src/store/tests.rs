@@ -272,3 +272,24 @@ fn a_step_that_does_not_only_add_is_never_applied_to_history() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn processes_creating_the_same_store_at_once_all_succeed() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("perf.db");
+    let openers: Vec<_> = (0..4)
+        .map(|_| {
+            let path = path.clone();
+            std::thread::spawn(move || Store::open(&path).map(|store| store.applied.len()))
+        })
+        .collect();
+    for opener in openers {
+        assert_eq!(opener.join().expect("opener")?, schema::STEPS.len());
+    }
+    let store = Store::open(&path)?;
+    assert_eq!(
+        store.integer("SELECT COUNT(*) FROM store_schema", Vec::new())?,
+        1
+    );
+    Ok(())
+}

@@ -1,9 +1,10 @@
 # Run store
 
-`splens` is moving its results into a Turso database. Today the store holds
-imported result directories; the JSON files `measure` writes stay the source of
-truth for every verdict, and nothing reads the store to pass or fail a promise
-yet.
+`splens` keeps its results in a Turso database as well as in the JSON files it
+has always written: every `measure` run writes its rows there (the dual write,
+below), and existing result directories can be imported. The JSON files stay
+the source of truth for every verdict; nothing reads the store to pass or fail
+a promise yet.
 
 ## Decisions
 
@@ -28,9 +29,12 @@ yet.
     `db check`, `db runs`), and writing it is refused;
   - a database that is not a splens store (another `application_id`, or
     tables without one) is refused and left as it is.
-- **Rows of a finished run never change.** Only a `running` run's status,
-  end time, error and its items' state change. Triggers refuse any other
-  update, any delete, and any insert into a finished run; content rows
+- **Rows of a finished run never change.** While a run is `running` the lens
+  completes its own rows (status, end time, error, source and environment once
+  the run's context exists, its items' state, a Criterion case's sample count, a
+  file rewritten before the run ended); once it finishes nothing of it
+  changes. Triggers refuse any update of a finished run,
+  any delete, and any insert into a finished run; content rows
   (projects, sources, environments, executables, case definitions,
   inventories, bytes, imports) are insert-only. When a run finishes it gets
   a seal, a SHA-256 over every row it owns (NULL columns left out, so a
@@ -59,12 +63,49 @@ All take `--database PATH` and `--config FILE`.
 | `splens db info` | schema steps with checksums, runs by status, row counts |
 | `splens db check` | verifies that every object of the applied steps exists, every finished run's seal, and every stored blob's hash; exits nonzero otherwise |
 | `splens db runs [--limit N]` | lists runs, newest first |
+| `splens db query SQL` | runs one read-only statement and prints its rows tab-separated |
 | `splens db import DIR --purpose P --revision REV [--note TEXT] [--probe-logs DIR] [--probe-pid PID]` | imports a result directory (below); P is `reference`, `baseline` or `history` |
 | `splens db export --run ID --out DIR` | writes every file of a run, and each launch's archived output under `launches/`, byte for byte |
 | `splens db export --import ID --out DIR` | writes every file an import read (all but skipped database files), byte for byte |
 
 `info`, `check` and `runs` never create a store and never change a schema.
 `export` never overwrites a file with other content.
+
+## The dual write
+
+`splens measure` writes to the store named by `--database`, the config file's
+`database`, or the default.
+
+- **Before measuring**, the store is opened and the run's row inserted with its
+  inventory: every case the project's manifest and benchmark metadata define
+  and every promise the lens's registry rests on them, each case `selected`
+  (with the producer that measures it) or `not_selected` (and why: no selected
+  producer measures it, not among `--scenario`, no promise needs it in a
+  promise run). A blocked open therefore costs nothing measured.
+- **After each producer**, once it has ended and the machine lock is released,
+  one transaction holds its rows: its producer row and spans, its launches
+  (executable and its SHA-256, arguments, group, start, duration, exit code,
+  timeout, archived output line by line, stderr), the artifact and sidecar it
+  wrote (and `promise-outcomes.md` for the review) with their cases,
+  summaries and samples, Criterion's batches for Criterion cases, the
+  conditions its sidecar recorded, the executables built so far, and each of
+  its inventory cases as `reported` or `not_reported`. The run's source and
+  environment are filled in at the first producer, once the run's context
+  exists (it is computed after the builds). A crash loses at most the
+  producer in flight; the run stays `running` until a later open finds its
+  process gone and marks it `abandoned`.
+- **At the end**, `measure_run.json` (with its `store` object) is stored as
+  the run record, files rewritten since they were stored (a sidecar the
+  end-of-run source check withdrew) are stored again as they now are, the
+  remaining spans and producers are written, and the run is finished and
+  sealed. `splens db export --run ID` then reproduces the files the run left.
+- **Cost.** Each write is timed as a `store_write` span; the run's total store
+  time, including the final write that `measure_run.json` cannot contain, is
+  `run.store_seconds`.
+- **Failure.** A store that cannot be opened or written stops the store
+  writes, not the run: the JSON files are written as always, `measure_run.json`
+  records `store.status = failed` with the error, and the run exits nonzero
+  with the error. No verdict changes.
 
 ## Importing a result directory
 

@@ -26,6 +26,7 @@ pub(super) fn run_suites(root: &Path, suites: &[&str], args: &[&str], label: &st
 pub(super) fn run_suite(root: &Path, suite: &str, args: &[&str]) -> Result<()> {
     let executable = crate::builds::bench(root, suite)?;
     let span = crate::phases::start(PhaseKind::BenchExecutable, suite);
+    let started = (std::time::Instant::now(), crate::provenance::timestamp());
     // Criterion finds its output directory through Cargo when Cargo runs it;
     // name the directory the lens reads instead.
     let status = Command::new(&executable)
@@ -36,6 +37,12 @@ pub(super) fn run_suite(root: &Path, suite: &str, args: &[&str]) -> Result<()> {
         .stdin(Stdio::null())
         .status()
         .with_context(|| format!("failed to run {}", executable.display()))?;
+    let mut arguments = vec!["--bench", "--noplot"];
+    arguments.extend_from_slice(args);
+    crate::launch_log::push(crate::launch_log::LaunchRecord {
+        exit_code: status.code(),
+        ..crate::launch_log::launched("bench", &executable, &arguments, started)
+    });
     span.outcome(if status.success() {
         PhaseOutcome::Ok
     } else {

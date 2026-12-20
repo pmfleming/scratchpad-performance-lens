@@ -17,7 +17,7 @@ pub(in crate::producers) fn probe_path(bin: &str) -> PathBuf {
 pub(in crate::producers) fn run_probe_object(project_root: &Path, bin: &str) -> Result<Value> {
     let executable = build_probe(project_root, bin)?;
     let span = crate::phases::start(PhaseKind::ProbeLaunch, bin);
-    let (output, timed_out) = bounded_output(project_root, &executable, &[], &span)?;
+    let (output, timed_out) = bounded_output(project_root, &executable, &[], &span, None)?;
     drop(span);
     anyhow::ensure!(!timed_out, "probe timed out");
     if !output.status.success() {
@@ -258,6 +258,7 @@ fn bounded_output(
     executable: &Path,
     args: &[&str],
     span: &crate::phases::Span,
+    group: Option<&str>,
 ) -> Result<(std::process::Output, bool)> {
     // File-backed capture avoids pipe deadlocks and retains output after a kill.
     let archive = shared::cargo_target_directory(root).join("splens-probes");
@@ -286,7 +287,16 @@ fn bounded_output(
             .filter(|s| *s > 0)
             .unwrap_or(180),
     );
+    let started = (Instant::now(), stamp as f64 / 1e9);
     let exit = crate::process::run(&mut command, timeout)?;
+    crate::launch_log::push(crate::launch_log::LaunchRecord {
+        group: group.map(str::to_owned),
+        exit_code: exit.status.code(),
+        timed_out: exit.timed_out,
+        output: Some(stdout_path.clone()),
+        stderr: Some(stderr_path.clone()),
+        ..crate::launch_log::launched("probe", executable, args, started)
+    });
     span.outcome(match (exit.timed_out, exit.status.success()) {
         (true, _) => PhaseOutcome::TimedOut,
         (false, true) => PhaseOutcome::Ok,
@@ -314,7 +324,7 @@ fn launch(
     if let Some(group) = group {
         span.group(group);
     }
-    bounded_output(root, executable, args, &span).with_context(|| label.to_owned())
+    bounded_output(root, executable, args, &span, group).with_context(|| label.to_owned())
 }
 
 fn run_events(

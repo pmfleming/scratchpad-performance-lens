@@ -4,7 +4,9 @@ use super::host::Host;
 use super::ingest::{self, CaseRows};
 use super::inventory::Inventory;
 use super::{real, text, Store};
-use crate::artifacts::measure_run::{MeasureRunArtifact, PhaseSpan, ProducerRun, SourceCheck};
+use crate::artifacts::measure_run::{
+    ExecutableIdentity, MeasureRunArtifact, PhaseSpan, ProducerRun, SourceCheck,
+};
 use anyhow::Result;
 use serde_json::Value;
 use turso::Value as Sql;
@@ -548,6 +550,37 @@ fn enum_name(value: &impl serde::Serialize) -> String {
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
         .unwrap_or_default()
+}
+
+/// The executables a run built, and from which source.
+pub(crate) fn executables(
+    store: &Store,
+    run_id: &str,
+    source_id: Option<&str>,
+    built: &[ExecutableIdentity],
+) -> Result<()> {
+    for executable in built {
+        let kind = enum_name(&executable.role);
+        store.execute(
+            "INSERT INTO executable(sha256, length, target, kind) VALUES(?1, ?2, ?3, ?4) ON CONFLICT(sha256) DO NOTHING",
+            vec![
+                Sql::Text(executable.sha256.clone()),
+                Sql::Integer(executable.length_bytes as i64),
+                Sql::Text(executable.target.clone()),
+                Sql::Text(kind),
+            ],
+        )?;
+        store.execute(
+            "INSERT INTO executable_build(run_id, sha256, source_id, path) VALUES(?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
+            vec![
+                Sql::Text(run_id.into()),
+                Sql::Text(executable.sha256.clone()),
+                text(source_id),
+                Sql::Text(executable.path.clone()),
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 /// Every producer row and run-level span of a finished run record.

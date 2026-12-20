@@ -332,6 +332,19 @@ exclusive lock measure takes nothing; under an inherited shared lock it refuses
 to time rather than wait for itself. `measure_run.json` records the lock under
 `machine_lock` and every wait as a `lock_wait` span.
 
+## Run store
+
+Every `measure` run also writes its rows to the run store
+([Run store](run-store.md)). The store is not evidence yet: the JSON files
+and their sidecars decide every verdict, as before, and are written exactly as
+before. The store never changes a verdict and never runs inside a timed
+interval: it is opened, and the run's row inserted, before anything is
+measured, and each producer's rows are written in one transaction after the
+producer ends and the machine lock is released (`store_write` spans). A store
+that cannot be opened or written stops the store writes, not the run: the run
+writes its JSON, records the failure under `store` in `measure_run.json`, and
+exits nonzero.
+
 ## Evolving project contracts
 
 Maintenance diagnostics read scenario IDs and save requirements from the project

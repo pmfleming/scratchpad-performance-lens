@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 mod run_report;
+mod run_store;
 
 type ProducerRun = fn(&LensConfig, MeasureOptions) -> Result<()>;
 
@@ -273,6 +274,10 @@ struct MeasureArgs {
         help = "Run only this scenario; repeat for several (resources, capacity or residency only)"
     )]
     scenarios: Vec<String>,
+    /// The run store [default: `database` in the config file, else
+    /// $XDG_STATE_HOME/splens/perf.db].
+    #[arg(long)]
+    database: Option<PathBuf>,
 }
 
 fn measure_selection_values() -> PossibleValuesParser {
@@ -422,22 +427,41 @@ fn measure(args: MeasureArgs) -> Result<()> {
     let selected = selected_producers(&args.tool);
     validate_measure_options(&selected, &options)?;
     let mut run_report = run_report::RunReport::start(&config.output_dir, &args.tool, &selected)?;
-    let failures = match measure_run(&args.tool, &config, &selected, &options, &mut run_report) {
-        Ok(failures) => failures,
-        Err(error) => {
-            run_report.abort(&error)?;
-            return Err(error);
-        }
-    };
-    run_report.complete(failures.is_empty())?;
+    let mut writer = run_store::open(
+        args.database.as_deref(),
+        &config,
+        &args.tool,
+        &selected,
+        &options,
+        &mut run_report,
+    )?;
+    let outcome = crate::launch_log::with_log(|| {
+        measure_run(
+            &args.tool,
+            &config,
+            &selected,
+            &options,
+            &mut run_report,
+            &mut writer,
+        )
+    });
+    if let Err(error) = &outcome {
+        run_report.record_error(error);
+    }
+    let success = matches!(&outcome, Ok(failures) if failures.is_empty());
+    run_store::complete(&mut run_report, &mut writer, success)?;
+    let failures = outcome?;
+    let store = run_store::check(&writer);
     if !failures.is_empty() {
+        let store = store.err().map(|error| format!("\n- {error}"));
         bail!(
-            "{} measure producer(s) failed:\n- {}",
+            "{} measure producer(s) failed:\n- {}{}",
             failures.len(),
-            failures.join("\n- ")
+            failures.join("\n- "),
+            store.unwrap_or_default()
         );
     }
-    Ok(())
+    store
 }
 
 /// Takes the machine lock, builds once, runs the producers and checks the
@@ -448,6 +472,7 @@ fn measure_run(
     selected: &[&ProducerSpec],
     options: &MeasureOptions,
     run_report: &mut run_report::RunReport,
+    writer: &mut crate::store::writer::RunWriter,
 ) -> Result<Vec<String>> {
     let mut lock = crate::machine_lock::MeasureLock::new()?;
     run_report.machine_lock(lock.record())?;
@@ -465,7 +490,8 @@ fn measure_run(
             // Bind every producer's evidence to the sources as the builds left them.
             crate::provenance::context(root);
             lock.release();
-            let mut failures = run_producers(config, selected, options, &mut lock, run_report)?;
+            let mut failures =
+                run_producers(config, selected, options, &mut lock, run_report, writer)?;
             failures.extend(check_sources(config, selected, run_report)?);
             Ok(failures)
         })
@@ -537,10 +563,11 @@ fn run_producers(
     options: &MeasureOptions,
     lock: &mut crate::machine_lock::MeasureLock,
     run_report: &mut run_report::RunReport,
+    writer: &mut crate::store::writer::RunWriter,
 ) -> Result<Vec<String>> {
     let mut failures = Vec::new();
     let mut completed_benchmarks = HashSet::new();
-    for producer in selected {
+    for (ordinal, producer) in selected.iter().enumerate() {
         let mut producer_options = options.clone();
         // A suite an earlier producer measured successfully is read, not rerun.
         producer_options.skip_bench |= !producer.benchmarks.is_empty()
@@ -556,6 +583,8 @@ fn run_producers(
         lock.hold(mode, producer.tool)?;
         let result = run_reported(config, producer, producer_options, run_report)?;
         lock.release();
+        // Rows go to the store between producers, never while anything is timed.
+        writer.producer(ordinal, run_report.payload());
         match result {
             Ok(()) if !options.skip_bench => {
                 completed_benchmarks.extend(producer.benchmarks.iter().copied())

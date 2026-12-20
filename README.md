@@ -261,9 +261,11 @@ full contracts, validation rules, and remaining measurement boundaries.
 
 ## Run store
 
-Results are also kept in a Turso database, one per machine
+Every `measure` run also writes its rows to a Turso database, one per machine
 (`$XDG_STATE_HOME/splens/perf.db`, or `--database PATH`, or `database = "path"`
-in the config file). `splens db path | init | info | check | runs` inspect it.
+in the config file); the JSON files stay the source of truth.
+`splens db path | init | info | check | runs | query | import | export` work with
+it.
 See [Run store](docs/run-store.md) for its schema, the rules that keep history
 intact, and what Turso 0.8.3 supports.
 The [end-to-end Scratchpad investigation](docs/scratchpad-performance-investigation.md)

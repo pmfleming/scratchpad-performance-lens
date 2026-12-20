@@ -30,6 +30,8 @@ enum DbCommand {
     Check,
     /// List runs, newest first.
     Runs(RunsArgs),
+    /// Run one read-only SQL statement and print its rows, tab-separated.
+    Query { sql: String },
     /// Import an existing result directory, losing nothing and borrowing nothing.
     Import(ImportArgs),
     /// Write a run's files, or everything an import read, back out byte for byte.
@@ -107,6 +109,7 @@ pub(crate) fn run(args: DbArgs) -> Result<()> {
             );
         }
         DbCommand::Runs(runs) => print_runs(&Store::open_existing(&path)?, runs.limit)?,
+        DbCommand::Query { sql } => print_query(&Store::open_existing(&path)?, &sql)?,
         DbCommand::Import(import) => import_directory(&Store::open(&path)?, &config, import)?,
         DbCommand::Export(export) => {
             let store = Store::open_existing(&path)?;
@@ -160,12 +163,19 @@ fn import_directory(store: &Store, config: &LensConfig, args: ImportArgs) -> Res
 }
 
 fn print_runs(store: &Store, limit: u32) -> Result<()> {
-    let (names, rows) = store.query(&format!(
-        "SELECT run_id, project, selection, purpose, provenance, status, started, \
+    print_query(
+        store,
+        &format!(
+            "SELECT run_id, project, selection, purpose, provenance, status, started, \
          round(elapsed_seconds, 2) AS seconds, substr(revision, 1, 10) AS revision, \
          selected_cases || '/' || inventory_cases AS selected \
          FROM run_overview ORDER BY started DESC, run_id DESC LIMIT {limit}"
-    ))?;
+        ),
+    )
+}
+
+fn print_query(store: &Store, sql: &str) -> Result<()> {
+    let (names, rows) = store.query(sql)?;
     println!("{}", names.join("\t"));
     for row in rows {
         println!(

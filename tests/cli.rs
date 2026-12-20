@@ -14,6 +14,8 @@ fn run_locking_in(bin: &str, root: &Path, args: &[&str], directory: &Path) -> Ou
         .args(args)
         .current_dir(root)
         .env("XDG_RUNTIME_DIR", directory)
+        // A run store of its own: a test never touches the default one.
+        .env("XDG_STATE_HOME", directory.join("state"))
         .env_remove("SPLENS_MACHINE_LOCK")
         .output()
         .expect("lens should run")
@@ -298,6 +300,7 @@ fn measure_under_a_shared_lock_refuses_to_time_and_records_why() {
         .args(["measure", "slowspots"])
         .current_dir(root.path())
         .env("XDG_RUNTIME_DIR", lock_directory())
+        .env("XDG_STATE_HOME", lock_directory().join("state"))
         .env("SPLENS_MACHINE_LOCK", "shared")
         .output()
         .unwrap();
@@ -349,4 +352,50 @@ fn db_commands_create_describe_check_and_list_a_store_of_their_own() {
         text(&["db", "path", "--config", "splens.toml"]).trim(),
         std::fs::canonicalize(database).unwrap().to_str().unwrap()
     );
+}
+
+#[test]
+fn a_store_that_cannot_be_opened_keeps_the_json_and_fails_the_run() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    std::fs::write(root.path().join(".gitignore"), "target/\n")?;
+    std::fs::write(root.path().join("blocker"), "a file, not a directory")?;
+    for args in [
+        vec!["init", "-q"],
+        vec!["add", "."],
+        vec![
+            "-c",
+            "user.name=F",
+            "-c",
+            "user.email=f@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "f",
+        ],
+    ] {
+        let status = Command::new("git")
+            .args(args)
+            .current_dir(root.path())
+            .status()?;
+        assert!(status.success());
+    }
+    let output = run(
+        env!("CARGO_BIN_EXE_splens"),
+        root.path(),
+        &["measure", "project-code", "--database", "blocker/perf.db"],
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("the run store"), "{stderr}");
+    assert!(stderr.contains("every verdict stands"), "{stderr}");
+    let analysis = root.path().join("target/analysis");
+    assert!(analysis.join("project_code_metrics.json").is_file());
+    let record: Value = serde_json::from_slice(&std::fs::read(analysis.join("measure_run.json"))?)?;
+    assert_eq!(
+        record["status"], "completed",
+        "the run's own verdict is unchanged"
+    );
+    assert_eq!(record["store"]["status"], "failed");
+    assert!(record["store"]["error"].as_str().is_some());
+    Ok(())
 }
