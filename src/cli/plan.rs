@@ -39,12 +39,48 @@ pub(crate) struct SelectionArgs {
     /// or a probe scenario id (repeatable; no patterns).
     #[arg(long = "case", value_name = "ID")]
     cases: Vec<String>,
+    /// Development frame cases only (`frames`): the listed cases whose id
+    /// matches a pattern (`*` any run of characters, `?` one; repeatable).
+    #[arg(long = "case-glob", value_name = "PATTERN")]
+    case_globs: Vec<String>,
     /// Measure everything the tool measures (the default, stated).
-    #[arg(long, conflicts_with_all = ["promises", "gates", "exclude_gates", "tags", "tools", "benches", "cases"])]
+    #[arg(long, conflicts_with_all = ["promises", "gates", "exclude_gates", "tags", "tools", "benches", "cases", "case_globs"])]
     full: bool,
 }
 
 impl SelectionArgs {
+    /// The selection of a `frames` run: `--bench`, `--case` and
+    /// `--case-glob` only (a usage error otherwise).
+    pub(crate) fn frames_request(&self) -> Result<crate::frames::select::Request> {
+        let promise_only = [
+            ("--promise", &self.promises),
+            ("--gate", &self.gates),
+            ("--exclude-gate", &self.exclude_gates),
+            ("--tag", &self.tags),
+            ("--tool", &self.tools),
+        ];
+        if let Some((flag, _)) = promise_only.iter().find(|(_, values)| !values.is_empty()) {
+            return Err(crate::selection::usage(format!(
+                "{flag} selects promise cases; development frame cases take --bench, --case and --case-glob"
+            )));
+        }
+        Ok(crate::frames::select::Request {
+            benches: self.benches.clone(),
+            cases: self.cases.clone(),
+            globs: self.case_globs.clone(),
+        })
+    }
+
+    /// `--case-glob` is for development frame cases only.
+    pub(crate) fn refuse_globs(&self) -> Result<()> {
+        if self.case_globs.is_empty() {
+            return Ok(());
+        }
+        Err(crate::selection::usage(
+            "--case-glob selects development frame cases only (measure frames, plan frames, ab)",
+        ))
+    }
+
     pub(crate) fn request(&self, scenarios: &[String]) -> SelectionRequest {
         SelectionRequest {
             promises: self.promises.clone(),
@@ -84,6 +120,16 @@ pub(crate) struct PlanArgs {
 /// `splens plan`: resolves the selection and prints the plan. Nothing is
 /// built, launched, measured or written.
 pub(crate) fn run(args: PlanArgs) -> Result<()> {
+    if args.tool == "frames" {
+        return crate::frames::measure::plan(&crate::frames::measure::FramesArgs {
+            config: args.config.clone(),
+            database: args.database.clone(),
+            request: args.selection.frames_request()?,
+            require_full: false,
+            json: args.json,
+        });
+    }
+    args.selection.refuse_globs()?;
     let config = LensConfig::load(args.config.as_deref())?;
     let options = MeasureOptions {
         skip_bench: args.skip_bench,

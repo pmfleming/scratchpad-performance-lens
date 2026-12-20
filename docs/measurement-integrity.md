@@ -449,6 +449,45 @@ confirmed repeat is a confirmed result. The run's Criterion manifest keeps the
 same record under `near_budget_repeats`. Resource trials that straddle a limit are uncertain,
 and scale proof cannot select only their fastest sample.
 
+## Development frame cases
+
+The editor frame suites (`editor_frames`, `frame_budget`) are also measured as
+development cases: to compare builds while Scratchpad is developed, never as
+promise evidence. They are not part of `measure promises` or `measure all`,
+never a gate, never a baseline, and nothing a promise review reads.
+
+- **Inventory.** Their cases are what each bench executable lists itself
+  (Criterion's `--list`, which times nothing and builds no fixture), not the
+  manifest's partial list. Each case is `development/SUITE/GROUP/PARAMETER`.
+  A launch must produce exactly the ids it was asked for (`benchmark.json`
+  `full_id` in its own Criterion directory), none missing and none extra.
+- **Selection.** `--bench`, `--case` (exact ids) and `--case-glob` (a pattern
+  over the listed ids, for development cases only), resolved against the
+  lists before anything is timed, with the rules of partial runs (unions
+  within a flag, intersections across, every value must match, status 2
+  otherwise). A run that selects every listed case is `full`; any other is
+  `partial` and writes only `runs/<run-id>/`; `--require-full` refuses a
+  partial selection with status 4 after the build, before any launch.
+- **Launch.** One build (`cargo bench --no-run`), the executables run
+  directly with `--noplot`, each launch into a Criterion directory of its own
+  (no earlier result is compared with or read), with
+  `SCRATCHPAD_EDITOR_FRAMES_REPORT` always set to the launch's own file (by
+  default the bench writes its report into the target directory of the
+  checkout that built it), under the exclusive machine lock, between two
+  readings of the hash control.
+- **Recorded.** Per case: Criterion's samples (iterations and total time per
+  sample), the statistic (the median over samples of the time per
+  iteration, computed by the lens), Criterion's mean and interval, and the
+  bench's own report (frame count, p50/p95/p99/max, over budget, Markdown on,
+  the Markdown work counters, which the bench asserts stay zero for
+  Markdown-off cases). `frame_cases.json` (schema `frame_cases`) and the
+  store's step 4 tables, keyed by the executable's SHA-256; a frames run has
+  no `run_item`, `case_result`, gate or promise rows, and the store refuses
+  gate outcomes, promise outcomes and baselines for it (triggers).
+- **Exit status.** 0; 1 a launch failed; 3 what a launch produced differs
+  from the selection, or the hash control around the launches was noisy;
+  2 and 4 as above.
+
 ## Machine lock
 
 Timing needs the machine to itself. `splens measure` takes the machine lock

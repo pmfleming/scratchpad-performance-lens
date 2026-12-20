@@ -164,7 +164,7 @@ pub(crate) fn filtered(request: &SelectionRequest) -> bool {
 }
 
 fn duplicates(request: &SelectionRequest) -> Result<()> {
-    for (flag, values) in [
+    given_once(&[
         ("--promise", &request.promises),
         ("--gate", &request.gates),
         ("--exclude-gate", &request.exclude_gates),
@@ -173,7 +173,12 @@ fn duplicates(request: &SelectionRequest) -> Result<()> {
         ("--bench", &request.benches),
         ("--case", &request.cases),
         ("--scenario", &request.scenarios),
-    ] {
+    ])
+}
+
+/// A usage error for the first value given twice to one of `flags`.
+pub(crate) fn given_once(flags: &[(&str, &Vec<String>)]) -> Result<()> {
+    for (flag, values) in flags {
         let mut seen = BTreeSet::new();
         if let Some(twice) = values.iter().find(|value| !seen.insert(*value)) {
             return Err(usage(format!("{flag} {twice} is given twice")));

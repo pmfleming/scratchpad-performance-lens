@@ -24,7 +24,7 @@ pub(crate) mod inventory;
 mod launch;
 pub(crate) mod project;
 pub(crate) mod record;
-mod rows;
+pub(crate) mod rows;
 pub(crate) mod schema;
 mod seal;
 pub(crate) mod selection;

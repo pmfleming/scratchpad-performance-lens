@@ -150,6 +150,10 @@ fn schema_export_writes_typed_artifact_contracts() -> anyhow::Result<()> {
             "outcome",
             vec!["durability_at_endpoint", "store_uncontrolled", "endpoint"],
         ),
+        (
+            "frame_cases",
+            vec!["listed_cases", "markdown_work_zero", "windows_honoured"],
+        ),
     ] {
         assert!(index["schemas"]
             .as_array()

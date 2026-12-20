@@ -1,4 +1,5 @@
 pub mod capacity_report;
+pub mod frame_cases;
 pub mod measure_run;
 pub mod partial_outcomes;
 pub mod performance_review;
@@ -8,6 +9,11 @@ use anyhow::Result;
 use serde_json::json;
 use std::path::Path;
 
+/// The JSON schema of `T`.
+fn schema<T: schemars::JsonSchema>() -> serde_json::Value {
+    json!(schemars::schema_for!(T))
+}
+
 pub(crate) fn export_schemas(output: &Path) -> Result<()> {
     std::fs::create_dir_all(output)?;
     let schemas = [
@@ -15,53 +21,55 @@ pub(crate) fn export_schemas(output: &Path) -> Result<()> {
             "residency_ladder",
             "residency_ladder.schema.json",
             "residency_ladder.json",
-            serde_json::to_value(schemars::schema_for!(crate::residency::LadderArtifact))?,
+            schema::<crate::residency::LadderArtifact>(),
         ),
         (
             "residency_trial",
             "residency_trial.schema.json",
             "residency trial input",
-            serde_json::to_value(schemars::schema_for!(crate::residency::Trial))?,
+            schema::<crate::residency::Trial>(),
         ),
         (
             "outcome",
             "outcome.schema.json",
             "manifest outcome",
-            serde_json::to_value(schemars::schema_for!(crate::outcomes::Outcome))?,
+            schema::<crate::outcomes::Outcome>(),
         ),
         (
             performance_review::SCHEMA_ID,
             performance_review::SCHEMA_FILE,
             "performance_review.json",
-            serde_json::to_value(schemars::schema_for!(
-                performance_review::PerformanceReviewArtifact
-            ))?,
+            schema::<performance_review::PerformanceReviewArtifact>(),
         ),
         (
             measure_run::SCHEMA_ID,
             measure_run::SCHEMA_FILE,
             "measure_run.json",
-            serde_json::to_value(schemars::schema_for!(measure_run::MeasureRunArtifact))?,
+            schema::<measure_run::MeasureRunArtifact>(),
         ),
         (
             capacity_report::SCHEMA_ID,
             capacity_report::SCHEMA_FILE,
             "capacity_report.json",
-            serde_json::to_value(schemars::schema_for!(
-                capacity_report::CapacityReportArtifact
-            ))?,
+            schema::<capacity_report::CapacityReportArtifact>(),
         ),
         (
             partial_outcomes::SCHEMA_ID,
             partial_outcomes::SCHEMA_FILE,
             "runs/<run-id>/partial-outcomes.json",
-            serde_json::to_value(schemars::schema_for!(partial_outcomes::PartialOutcomes))?,
+            schema::<partial_outcomes::PartialOutcomes>(),
+        ),
+        (
+            frame_cases::SCHEMA_ID,
+            frame_cases::SCHEMA_FILE,
+            "frame_cases.json (splens measure frames)",
+            schema::<frame_cases::FrameCasesArtifact>(),
         ),
         (
             selection_plan::SCHEMA_ID,
             selection_plan::SCHEMA_FILE,
             "splens plan --json; measure_run.json selection",
-            serde_json::to_value(schemars::schema_for!(selection_plan::SelectionPlan))?,
+            schema::<selection_plan::SelectionPlan>(),
         ),
     ];
     for (_, file, _, schema) in &schemas {

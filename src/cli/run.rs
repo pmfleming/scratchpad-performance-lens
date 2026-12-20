@@ -22,6 +22,17 @@ pub(crate) fn full_plan_digest(config: &LensConfig, tool: &str) -> Result<String
 }
 
 pub(super) fn measure(args: MeasureArgs) -> Result<()> {
+    if args.tool == "frames" {
+        let frames = crate::frames::measure::FramesArgs {
+            config: args.config.clone(),
+            database: args.database.clone(),
+            request: args.selection.frames_request()?,
+            require_full: args.require_full,
+            json: false,
+        };
+        return crate::frames::measure::measure(&frames, std::env::args().skip(1).collect());
+    }
+    args.selection.refuse_globs()?;
     let config = LensConfig::load(args.config.as_deref())?;
     let options = MeasureOptions {
         skip_bench: args.skip_bench,

@@ -3,6 +3,7 @@ mod artifacts;
 mod builds;
 mod cli;
 mod config;
+mod frames;
 mod launch_log;
 mod machine_lock;
 mod phases;

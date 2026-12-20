@@ -171,6 +171,27 @@ none works as before.
   absent. Unlike the marks above, it is part of a case's definition (it changes
   what a run measures).
 
+## Development frame cases
+
+The editor frame suites (`editor_frames`, `frame_budget`) can be measured as
+development cases: every case each bench executable lists itself (Criterion's
+`--list`), never part of a promise run, never a gate or a baseline.
+
+```console
+splens plan frames --case-glob 'editor_frame_table_*'     # builds and lists; times nothing
+splens measure frames                                     # every listed case, once
+splens measure frames --bench editor_frames --case editor_frame_scroll/prose
+```
+
+`--bench`, `--case` (exact ids) and `--case-glob` (`*` any run of characters,
+`?` one; development cases only) select as for promise runs. One build, the
+executables run directly with `--noplot` into Criterion directories the run
+owns, `SCRATCHPAD_EDITOR_FRAMES_REPORT` always set to the run's own file. A
+full run also leaves `frame_cases.json` (schema `frame_cases`) in the output
+directory's root; a partial one writes only `runs/<run-id>/` and ends with
+`PARTIAL: n of m listed cases run`. See
+[Development frame cases](docs/measurement-integrity.md#development-frame-cases).
+
 ## Precise outcomes and residency diagnostics
 
 The versioned project outcome contract names what finishes, what blocks the user,

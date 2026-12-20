@@ -15,7 +15,7 @@ mod plan;
 pub(crate) mod run;
 mod run_report;
 mod run_store;
-mod scope;
+pub(crate) mod scope;
 
 type ProducerRun = fn(&LensConfig, MeasureOptions) -> Result<()>;
 
@@ -296,7 +296,7 @@ struct MeasureArgs {
 
 fn measure_selection_values() -> PossibleValuesParser {
     PossibleValuesParser::new(
-        ["all", "promises", "all-with-flamegraphs"]
+        ["all", "promises", "all-with-flamegraphs", "frames"]
             .into_iter()
             .chain(PRODUCERS.iter().map(|producer| producer.tool)),
     )
