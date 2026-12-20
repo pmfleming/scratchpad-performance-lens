@@ -533,17 +533,25 @@ promise outcomes and baselines for the run).
   and where the candidate ran first are also reported apart: an order effect
   shows there, and a case whose two orders differ by more than twice its
   threshold is listed.
-- **Interval.** A paired percentile bootstrap with a fixed seed per case, as
-  the generic lens pairs launches, resampling at two levels: rounds (when
-  there are two or more), and each launch's samples. Nominal 95%, below
-  nominal for one or two rounds. Variation between processes that the
-  samples do not show enters through the threshold.
+- **Interval.** Paired over launch pairs, as the generic lens pairs launches:
+  each half round's base and candidate launch is one pair, and the interval
+  is Student's t (95%) over the pairs' log ratios, two per round. The
+  variation that matters is between processes: on the editor frame suites
+  one executable's launch medians differ by up to 30% from one process to
+  the next while a launch's own samples agree within a percent, and an
+  interval from within-launch samples decided 8 of 25 cases of an
+  A-against-A run falsely. With one round there is one degree of freedom,
+  so only a large, consistent difference is decided; when the machine has
+  A-against-A history for the case (A/B runs computed the same way, same
+  machine identity, both sides one executable), the pair variance of those
+  launches is pooled with the run's, so a case whose noise is known can be
+  decided after one round.
 - **Verdict.** `same` when the interval lies inside ±T, `slower` or `faster`
   when it lies wholly outside, `undecided` otherwise; `failed` for a case
   without a complete round. T is the larger of 1% and the case's A-against-A
-  spread on this machine (the widest interval bound of any finished run in
-  the store whose two sides used one executable for the suite, with the same
-  machine identity); without such a run, 2%, and the output says so.
+  spread on this machine (the largest deviation from 1 of its ratio in any
+  finished A-against-A run of the same machine identity computed the same
+  way); without such a run, 2%, and the output says so.
 - **Rounds.** Every case gets one round; only `undecided` cases get another,
   up to `--rounds` (3). The rule reads the interval and the cap, never the
   point estimate; every round is kept and none is dropped for its result.

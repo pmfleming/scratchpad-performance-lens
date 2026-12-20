@@ -208,7 +208,7 @@ The cases are split into blocks of about a minute of measurement; each block
 runs as one process per side per half round, ABBA or BAAB from a recorded
 seed, serially, each side's launch asking for 1 s + 2 s windows
 (`--full-windows`: the suites' own). Per case it reports the ratio
-candidate/base (the mean of the rounds' log ratios), a paired interval, the
+candidate/base (the mean of the rounds' log ratios), a paired t interval over launch pairs, the
 two orders apart, and a verdict against a threshold T (the larger of 1% and
 the case's A-against-A spread on this machine, else 2%): `same`, `slower`,
 `faster`, or `undecided`, which gets another round up to `--rounds` (3). It

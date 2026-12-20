@@ -69,6 +69,12 @@ while [ $# -gt 0 ]; do
     *) filter="$1"; shift;;
   esac
 done
+# Noise is seeded by this executable's launch count, so a run with a
+# fixed --seed sees the same numbers every time.
+counter="$0.launches"
+launch=$(cat "$counter" 2>/dev/null || echo 0)
+echo $((launch + 1)) > "$counter"
+salt=$(basename "$(dirname "$0")" | cksum | cut -d ' ' -f 1)
 drift=1
 if [ -n "{drift_file}" ]; then
   n=$(cat "{drift_file}" 2>/dev/null || echo 0)
@@ -85,7 +91,7 @@ while read id ns f noise; do
   fi
   dir="$CRITERION_HOME/$(printf '%s' "$id" | tr / _)/new"
   mkdir -p "$dir"
-  awk -v ns="$ns" -v f="$f" -v d="$drift" -v noise="$noise" -v seed="$$$index" 'BEGIN {{
+  awk -v ns="$ns" -v f="$f" -v d="$drift" -v noise="$noise" -v seed="$((salt % 100000 * 10000 + launch * 100 + index))" 'BEGIN {{
     srand(seed); printf "{{\"sampling_mode\":\"Linear\",\"iters\":[";
     for (i = 1; i <= 10; i++) printf "%s%d", (i > 1 ? "," : ""), i;
     printf "],\"times\":[";

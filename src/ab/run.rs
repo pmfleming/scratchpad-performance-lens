@@ -301,7 +301,7 @@ fn begin(
             purpose: "ab",
             listing_digest: listing::digest(&union(&setup.listings)),
             windows: setup.windows.describe(),
-            statistic: crate::frames::results::STATISTIC,
+            statistic: super::stats::METHOD,
             machine_identity: setup.machine_identity.clone(),
             seed: Some(setup.seed as i64),
             rounds_cap: Some(args.rounds_cap as i64),
@@ -359,11 +359,7 @@ impl<'a> Runner<'a> {
         let mut pending: BTreeSet<DevCase> = self.setup.compared.iter().cloned().collect();
         for round in 0..cap {
             self.round(round, &pending)?;
-            pending = undecided(
-                &rounds_by_case(self.store, self.run_id)?,
-                thresholds,
-                self.setup.seed,
-            );
+            pending = undecided(&rounds_by_case(self.store, self.run_id)?, thresholds);
             if pending.is_empty() {
                 break;
             }

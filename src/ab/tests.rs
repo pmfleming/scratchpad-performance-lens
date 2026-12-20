@@ -198,7 +198,14 @@ fn a_against_a_is_same_for_every_case_and_becomes_the_threshold_history() {
         cases(&artifact).iter().all(|c| c["verdict"] == "same"),
         "{artifact:#}"
     );
-    assert_eq!(artifact["launches"], 12, "three blocks of four launches");
+    // Without history one round leaves one degree of freedom: a case is
+    // decided after one round only when its two launch pairs agree closely.
+    assert!(
+        cases(&artifact)
+            .iter()
+            .all(|c| c["rounds"] == 1 || c["rounds"] == 2),
+        "{artifact:#}"
+    );
     assert_eq!(artifact["purpose"], "ab");
     assert!(artifact["note"]
         .as_str()
@@ -233,6 +240,13 @@ fn a_against_a_is_same_for_every_case_and_becomes_the_threshold_history() {
         .unwrap()
         .to_owned();
     assert!(source.contains("A-against-A spread"), "{source}");
+    // The first run's spread was well under 1%: the floor is the threshold.
+    assert!(
+        cases(&second)
+            .iter()
+            .all(|c| c["verdict"] == "same" && c["threshold"] == 0.01),
+        "{second:#}"
+    );
     let store = lab.store();
     assert_eq!(
         texts(&store, "SELECT COUNT(*) FROM run WHERE seal IS NULL"),
@@ -331,10 +345,14 @@ fn missing_unknown_and_empty_selections_say_so() {
 fn the_undecided_rule_stops_at_the_cap() {
     let lab = Lab::new();
     let mut noisy = CASES.to_vec();
-    noisy[0].3 = 0.25;
+    noisy[0].3 = 0.9;
     let a = bench(&lab.path("a"), &noisy, None);
     let b = bench(&lab.path("b"), &noisy, None);
-    let (artifact, _) = lab.expect(&with(&sides(&a, &b), &["--rounds", "3"]), &[], 0);
+    let (artifact, _) = lab.expect(
+        &with(&sides(&a, &b), &["--rounds", "3", "--seed", "5"]),
+        &[],
+        0,
+    );
     let wide = case(&artifact, CASES[0].0);
     assert_eq!(wide["verdict"], "undecided", "{wide}");
     assert_eq!(wide["rounds"], 3, "{wide}");
@@ -343,7 +361,7 @@ fn the_undecided_rule_stops_at_the_cap() {
         .filter(|c| c["criterion_id"] != CASES[0].0);
     assert!(decided
         .into_iter()
-        .all(|c| c["rounds"] == 1 && c["verdict"] == "same"));
+        .all(|c| c["rounds"] != 3 && c["verdict"] == "same"));
     let (capped, _) = lab.expect(&with(&sides(&a, &b), &["--rounds", "1"]), &[], 0);
     assert!(cases(&capped).iter().all(|c| c["rounds"] == 1));
 }
@@ -354,7 +372,7 @@ fn a_noisy_control_repeats_the_block_once_and_twice_is_not_usable() {
     let a = bench(&lab.path("a"), &CASES[..1], None);
     lab.readings("control.json", &[json!("noisy"), json!("stable")]);
     lab.expect(&sides(&a, &a), &[], 0);
-    let attempts = "SELECT attempt || ':' || control_status || ':' || used FROM ab_block WHERE run_id = ? ORDER BY attempt";
+    let attempts = "SELECT attempt || ':' || control_status || ':' || used FROM ab_block WHERE run_id = ? AND round = 0 ORDER BY attempt";
     assert_eq!(
         lab.of(&lab.runs()[0], attempts),
         ["0:noisy:0", "1:stable:1"],
@@ -422,9 +440,12 @@ fn resume_carries_complete_blocks_only() {
             "{fault}: {artifact:#}"
         );
         assert_eq!(artifact["spans_boot"], false);
+        let run = lab.runs().pop().unwrap();
+        let attempts = lab.of(&run, "SELECT COUNT(*) FROM ab_block WHERE run_id = ?");
         assert_eq!(
-            artifact["launches"], 12,
-            "{fault}: every block once, carried or run"
+            artifact["launches"].to_string(),
+            (4 * attempts[0].parse::<usize>().unwrap()).to_string(),
+            "{fault}: four launches an attempt, carried or run"
         );
         assert_eq!(artifact["counts"]["slower"], 1, "{fault}");
         assert_eq!(

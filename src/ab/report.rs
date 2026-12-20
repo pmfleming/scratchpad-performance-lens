@@ -120,14 +120,8 @@ pub(super) fn announce(setup: &Setup, run_id: &str, carry: Option<&Carry>, round
 }
 
 /// One case's comparison and verdict.
-fn case_result(
-    case: &DevCase,
-    rounds: Option<&Vec<Round>>,
-    threshold: &Threshold,
-    seed: u64,
-) -> AbCase {
-    let comparison =
-        rounds.and_then(|rounds| stats::compare(rounds, stats::case_seed(seed, &case.case_id())));
+fn case_result(case: &DevCase, rounds: Option<&Vec<Round>>, threshold: &Threshold) -> AbCase {
+    let comparison = rounds.and_then(|rounds| stats::compare(rounds, threshold.prior));
     let mut result = AbCase {
         case_id: case.case_id(),
         suite: case.suite.clone(),
@@ -174,13 +168,14 @@ pub(super) fn end(
     let fallback = Threshold {
         value: super::history::DEFAULT,
         source: "default".into(),
+        prior: None,
     };
     let mut cases: Vec<AbCase> = setup
         .compared
         .iter()
         .map(|case| {
             let threshold = ending.thresholds.get(&case.case_id()).unwrap_or(&fallback);
-            case_result(case, rounds.get(&case.case_id()), threshold, setup.seed)
+            case_result(case, rounds.get(&case.case_id()), threshold)
         })
         .collect();
     cases.sort_by(|a, b| {
@@ -242,7 +237,7 @@ fn artifact(
         base: side(&setup.base),
         candidate: side(&setup.candidate),
         request: request(setup),
-        statistic: crate::frames::results::STATISTIC.into(),
+        statistic: stats::METHOD.into(),
         interval_method: stats::INTERVAL_METHOD.into(),
         windows: windows_record(setup.windows),
         windows_honoured: honoured,

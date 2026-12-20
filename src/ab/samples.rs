@@ -14,15 +14,14 @@ use turso::Value as Sql;
 pub(super) fn undecided(
     rounds: &BTreeMap<String, Vec<Round>>,
     thresholds: &BTreeMap<String, history::Threshold>,
-    seed: u64,
 ) -> BTreeSet<DevCase> {
     rounds
         .iter()
         .filter_map(|(case_id, rounds)| {
             let case = dev_case(case_id)?;
-            let threshold = thresholds.get(case_id)?.value;
-            let comparison = stats::compare(rounds, stats::case_seed(seed, case_id))?;
-            let verdict = stats::verdict(comparison.lower, comparison.upper, threshold);
+            let threshold = thresholds.get(case_id)?;
+            let comparison = stats::compare(rounds, threshold.prior)?;
+            let verdict = stats::verdict(comparison.lower, comparison.upper, threshold.value);
             (verdict == stats::Verdict::Undecided).then_some(case)
         })
         .collect()

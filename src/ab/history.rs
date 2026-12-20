@@ -1,6 +1,8 @@
 //! What earlier runs on this machine tell an A/B run: each case's
-//! A-against-A spread (which sets its threshold) and how long a case takes
-//! (which sizes the blocks and the expected minutes).
+//! A-against-A history (which sets its threshold and the launch-pair noise
+//! its interval pools) and how long a case takes (which sizes the blocks
+//! and the expected minutes).
+use super::stats::{self, Prior};
 use crate::frames::DevCase;
 use crate::store::{as_number, as_text, Store};
 use anyhow::Result;
@@ -13,36 +15,64 @@ pub(crate) const FLOOR: f64 = 0.01;
 /// The threshold of a case with no A-against-A history on this machine.
 pub(crate) const DEFAULT: f64 = 0.02;
 
-/// A case's threshold (a fraction of the base) and where it came from.
+/// A case's threshold (a fraction of the base), where it came from, and
+/// the launch-pair noise its A-against-A history shows.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Threshold {
     pub(crate) value: f64,
     pub(crate) source: String,
+    pub(crate) prior: Option<Prior>,
 }
 
-/// Each case's threshold: the larger of 1% and its A-against-A spread on
-/// this machine (the widest interval bound any finished A-against-A run
-/// gave it, as a fraction), else 2%.
+/// A case's A-against-A history: the largest deviation of its ratio from 1
+/// (a fraction), the pooled pair noise, and how many runs.
+#[derive(Clone, Debug, Default)]
+struct History {
+    spread: f64,
+    prior: Prior,
+    runs: usize,
+}
+
+impl History {
+    /// Adds one A-against-A run's launch-pair log ratios of the case.
+    fn add(&mut self, pairs: &[f64]) {
+        if pairs.is_empty() {
+            return;
+        }
+        let ratio = pairs.iter().sum::<f64>() / pairs.len() as f64;
+        self.spread = self.spread.max(ratio.abs().exp() - 1.0);
+        self.runs += 1;
+        self.prior.squares += stats::squares(pairs);
+        self.prior.degrees += pairs.len() - 1;
+    }
+}
+
+/// Each case's threshold: the larger of 1% and the largest deviation from 1
+/// of its ratio in any finished A-against-A run on this machine computed
+/// the same way, else 2%; and the pair noise those runs show.
 pub(crate) fn thresholds(
     store: &Store,
     machine_identity: &str,
     cases: &[DevCase],
 ) -> Result<BTreeMap<String, Threshold>> {
-    let spreads = spreads(store, machine_identity)?;
+    let histories = histories(store, machine_identity)?;
     Ok(cases
         .iter()
         .map(|case| {
-            let threshold = match spreads.get(&case.case_id()) {
-                Some((spread, runs)) => Threshold {
-                    value: spread.max(FLOOR),
+            let threshold = match histories.get(&case.case_id()) {
+                Some(history) => Threshold {
+                    value: history.spread.max(FLOOR),
                     source: format!(
-                        "A-against-A spread {:.2}% over {runs} run(s) on this machine (floor 1%)",
-                        spread * 100.0
+                        "A-against-A spread {:.2}% over {} run(s) on this machine (floor 1%)",
+                        history.spread * 100.0,
+                        history.runs
                     ),
+                    prior: Some(history.prior),
                 },
                 None => Threshold {
                     value: DEFAULT,
                     source: "no A-against-A history on this machine: 2%".into(),
+                    prior: None,
                 },
             };
             (case.case_id(), threshold)
@@ -50,33 +80,36 @@ pub(crate) fn thresholds(
         .collect())
 }
 
-/// The A-against-A spread per case and how many runs gave it.
-fn spreads(store: &Store, machine_identity: &str) -> Result<BTreeMap<String, (f64, usize)>> {
-    let rows = store.rows(
-        "SELECT v.case_id, v.suite, v.lower, v.upper, f.sides FROM ab_verdict v \
-         JOIN frame_run f ON f.run_id = v.run_id JOIN run r ON r.run_id = v.run_id \
-         WHERE f.machine_identity = ?1 AND r.status = 'completed' AND v.lower IS NOT NULL",
-        vec![Sql::Text(machine_identity.to_owned())],
+/// The A-against-A history per case, from the launches of every finished
+/// A/B run on this machine computed the same way whose two sides used one
+/// executable for the case's suite.
+fn histories(store: &Store, machine_identity: &str) -> Result<BTreeMap<String, History>> {
+    let runs = store.rows(
+        "SELECT f.run_id, f.sides FROM frame_run f JOIN run r ON r.run_id = f.run_id \
+         WHERE f.purpose = 'ab' AND f.machine_identity = ?1 AND f.statistic = ?2 \
+         AND r.status = 'completed' ORDER BY r.started_at",
+        vec![
+            Sql::Text(machine_identity.to_owned()),
+            Sql::Text(stats::METHOD.to_owned()),
+        ],
     )?;
-    let mut spreads: BTreeMap<String, (f64, usize)> = BTreeMap::new();
-    for row in rows {
-        let (Some(case), Some(suite), Some(lower), Some(upper), Some(sides)) = (
-            as_text(&row[0]),
-            as_text(&row[1]),
-            as_number(&row[2]),
-            as_number(&row[3]),
-            as_text(&row[4]),
-        ) else {
+    let mut histories: BTreeMap<String, History> = BTreeMap::new();
+    for row in runs {
+        let (Some(run), Some(sides)) = (as_text(&row[0]), as_text(&row[1])) else {
             continue;
         };
-        if !same_executable(&sides, &suite) {
-            continue;
+        for (case_id, rounds) in super::samples::rounds_by_case(store, &run)? {
+            let same = super::samples::dev_case(&case_id)
+                .is_some_and(|case| same_executable(&sides, &case.suite));
+            if same {
+                histories
+                    .entry(case_id)
+                    .or_default()
+                    .add(&stats::pairs(&rounds));
+            }
         }
-        let spread = lower.ln().abs().max(upper.ln().abs()).exp() - 1.0;
-        let entry = spreads.entry(case).or_insert((0.0, 0));
-        *entry = (entry.0.max(spread), entry.1 + 1);
     }
-    Ok(spreads)
+    Ok(histories)
 }
 
 /// Whether both sides of a run used the same executable for `suite`.
