@@ -19,6 +19,8 @@ pub use workflows::search_workflows;
 
 pub use capacity::capacity_report;
 pub use capacity::promise_capacity_report;
+/// Where the run reads and writes Criterion output.
+pub(crate) use common::criterion_dir;
 pub use flamegraphs::flamegraphs;
 pub use frame_metrics::frame_metrics;
 pub use project_code::project_code_metrics;

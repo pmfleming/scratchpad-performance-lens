@@ -65,6 +65,9 @@ pub struct MeasureRunArtifact {
     /// Where the run's rows went in the run store, and whether they all did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<StoreRecord>,
+    /// What the run selected: full or partial, its plan digest and gate count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_scope: Option<crate::artifacts::selection_plan::RunScope>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]

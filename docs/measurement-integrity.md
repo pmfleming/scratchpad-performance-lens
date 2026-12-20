@@ -82,6 +82,47 @@ comparison with the previous run (`change/estimates.json`) and the copy to `base
 do not depend on it (`analysis/mod.rs`, `analysis/compare.rs`). HTML reports left
 by earlier plotting runs stay on disk and go stale; the lens never reads them.
 
+## Partial runs
+
+A run declares its selection before it measures. `measure` (and `splens plan`,
+which stops there) resolves the request to one disposition per case of the
+run's inventory, read at its start: `selected`, `control` (a case the project
+declares a control, measured beside a partial selection) or `not_selected`, each
+with its reason, and writes them to the run store before anything is built
+(`run_item`, with role `control`). "Not run" is stored data, not an absence.
+
+- **Kind.** A run is `full` when every inventory case its tool measures in a
+  full run is selected and none is carried from another run (no run carries
+  any yet); otherwise `partial`. The kind is derived, never typed; a request
+  that happens to select everything is full. `--scenario` runs are partial.
+- **Selection.** A promise selects its whole dependency closure
+  (`src/producers/review/dependencies.rs`): the cases the registry requires and
+  the latency cases its review reads by family or frame mark. Members of a
+  probe fixture group run whole and in their declared order, and a producer
+  that cannot run part of its cases runs all of them, so a selected case is
+  measured exactly as in a full run. A gate or case selected on its own
+  completes no promise. Unknown ids, values matching nothing, duplicates, empty
+  or impossible selections fail with status 2 before any build or launch.
+- **No stale evidence.** A partial run's Criterion suites run with one
+  anchored alternation of exact ids (never a bare pattern) and write to a
+  Criterion directory the run owns (`runs/<run-id>/criterion`); the run's
+  Criterion manifest must list exactly the selected ids, none missing and none
+  extra. A case file of an earlier run can therefore never be read as this
+  run's. Its probe producers run only the selected scenarios.
+- **Where it writes.** A partial run writes only `runs/<run-id>/` and never
+  writes or removes a root artifact (`performance_review.json`,
+  `promise-outcomes.md`, the producers' JSON files and sidecars, `measure_run.json`).
+  A full run writes the root artifacts as before (removing a producer's old
+  artifact and sidecar before the producer runs) and copies everything it
+  wrote to `runs/<run-id>/`. Root artifacts are therefore always those of the
+  latest full run of their producer.
+- **Recorded.** `measure_run.json` `run_scope` and the store's `run.kind` and
+  `run.plan_digest` record the kind, the digest of the resolved selection
+  (the one `splens plan` prints), the gate count and the request as typed. A
+  partial run's last line of output is `PARTIAL: n of m gates run`.
+- **`--require-full`** refuses a partial selection with status 4 before
+  anything is built; final checks pass it.
+
 ## Statistical contracts
 
 ### Criterion

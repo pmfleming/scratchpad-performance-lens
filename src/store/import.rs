@@ -300,7 +300,8 @@ impl Written<'_> {
                 process_start: None,
             },
             started_at: record.started_at,
-            selected: None,
+            kind: None,
+            plan_digest: None,
         };
         record::run(store, &new)
     }

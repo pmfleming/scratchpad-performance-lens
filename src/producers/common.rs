@@ -3,6 +3,7 @@ mod criterion;
 mod frames;
 mod probe;
 mod stats;
+pub(crate) use criterion::criterion_dir;
 pub(super) use criterion::{
     annotate_measurement, collect_benchmarks, run_benchmarks, validate_measurements,
 };

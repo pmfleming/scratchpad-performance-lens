@@ -399,3 +399,22 @@ fn a_store_that_cannot_be_opened_keeps_the_json_and_fails_the_run() -> anyhow::R
     assert!(record["store"]["error"].as_str().is_some());
     Ok(())
 }
+
+#[test]
+fn a_selection_mistake_exits_2_before_anything_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let bin = env!("CARGO_BIN_EXE_splens");
+    for args in [
+        vec!["measure", "promises", "--promise", "many_tabs"],
+        vec!["plan", "promises", "--promise", "many_tabs"],
+        vec!["measure", "promises", "--scenario", "x"],
+        vec!["measure", "promises", "--full", "--promise", "many_tabs"],
+    ] {
+        let output = run(bin, root.path(), &args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(!root
+            .path()
+            .join("target/analysis/measure_run.json")
+            .exists());
+    }
+}

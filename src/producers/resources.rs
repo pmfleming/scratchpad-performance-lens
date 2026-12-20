@@ -40,6 +40,18 @@ fn resource_profiles_for(
             expected
         };
         let expected = select_scenarios(expected, requested)?;
+        // A partial run measures only its selected scenarios.
+        let expected = match crate::selection::active::current() {
+            Some(active) => {
+                let all: Vec<&str> = expected.iter().map(String::as_str).collect();
+                active
+                    .scenarios_of("resource_probe", &all)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect()
+            }
+            None => expected,
+        };
         run_sweeps(
             &config.project_root,
             "resource_probe",
@@ -53,12 +65,17 @@ fn resource_profiles_for(
     let (payload, failure) = match events {
         Ok((result, expected)) => {
             let (mut payload, failure) = validated_resources(result.events, &expected);
-            payload["meta"]["selection_scope"] = json!(if requested.is_empty() {
+            let partial = crate::selection::active::current().is_some();
+            payload["meta"]["selection_scope"] = json!(if requested.is_empty() && !partial {
                 "complete"
             } else {
                 "focused"
             });
-            payload["meta"]["requested_scenarios"] = json!(requested);
+            payload["meta"]["requested_scenarios"] = json!(if partial {
+                expected.clone()
+            } else {
+                requested.to_vec()
+            });
             let failure = result.failure.or(failure);
             if failure.is_some() {
                 payload["meta"]["probe_status"] = json!("partial");

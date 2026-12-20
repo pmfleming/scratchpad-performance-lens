@@ -171,8 +171,9 @@ pub(crate) struct NewRun {
     pub(crate) import_id: Option<String>,
     pub(crate) host: Host,
     pub(crate) started_at: f64,
-    /// The run's kind and plan digest, for a run that recorded its selection.
-    pub(crate) selected: Option<(&'static str, String)>,
+    /// `full` or `partial`, for a run that recorded its selection.
+    pub(crate) kind: Option<&'static str>,
+    pub(crate) plan_digest: Option<String>,
 }
 
 pub(crate) fn run(store: &Store, run: &NewRun) -> Result<()> {
@@ -196,8 +197,8 @@ pub(crate) fn run(store: &Store, run: &NewRun) -> Result<()> {
         process_start: run.host.process_start,
         started_at: run.started_at,
         status: "running",
-        kind: run.selected.as_ref().map(|(kind, _)| *kind),
-        plan_digest: run.selected.as_ref().map(|(_, digest)| digest.as_str()),
+        kind: run.kind,
+        plan_digest: run.plan_digest.as_deref(),
     };
     insert(store, "run", &row, Conflict::Fail).map(drop)
 }

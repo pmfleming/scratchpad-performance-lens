@@ -154,3 +154,27 @@ pub struct ProducerTime {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
+
+/// What one run measured, as its run record and review state it: enough to
+/// establish whether its evidence covers the whole of its tool.
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+pub struct RunScope {
+    pub run_id: String,
+    /// The `measure` selection: `promises`, `all` or a producer.
+    pub tool: String,
+    pub kind: RunKind,
+    /// The plan's digest; absent when the project has no inventory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inventory_id: Option<String>,
+    pub gates_run: usize,
+    pub gates_total: usize,
+    /// Cases whose result was taken from another run (none yet: no run carries any).
+    pub carried: usize,
+    /// The promises the run can evaluate.
+    pub evaluated_promises: Vec<String>,
+    pub request: SelectionRequest,
+    /// The run's own directory, relative to the output directory.
+    pub directory: String,
+}

@@ -38,12 +38,13 @@ pub(crate) struct Start<'a> {
     pub(crate) planned: Option<Planned>,
 }
 
-/// A run's selection as resolved before it measures.
+/// A run's id and selection as resolved before it measures.
 pub(crate) struct Planned {
     pub(crate) run_id: String,
     pub(crate) kind: &'static str,
-    pub(crate) digest: String,
-    pub(crate) dispositions: Vec<super::record::Disposition>,
+    /// The plan's digest and dispositions; none without an inventory.
+    pub(crate) digest: Option<String>,
+    pub(crate) dispositions: Option<Vec<super::record::Disposition>>,
 }
 
 /// What the writer has written so far.
@@ -232,6 +233,11 @@ impl RunWriter {
     }
 }
 
+/// A new run's id: when it started and which process runs it.
+pub(crate) fn new_run_id(started_at: f64) -> String {
+    run_id(started_at, i64::from(std::process::id()))
+}
+
 /// `2026-12-20T13:15:00.123456789Z-12345`: when and by which process.
 fn run_id(started_at: f64, pid: i64) -> String {
     let nanos = (started_at * 1e9) as i128;
@@ -274,17 +280,21 @@ fn start_run(
             import_id: None,
             host: host.clone(),
             started_at: start.started_at,
-            selected: start
+            kind: start.planned.as_ref().map(|planned| planned.kind),
+            plan_digest: start
                 .planned
                 .as_ref()
-                .map(|planned| (planned.kind, planned.digest.clone())),
+                .and_then(|planned| planned.digest.clone()),
         },
     )?;
     if let Some(inventory) = inventory {
-        let dispositions = match &start.planned {
-            Some(planned) => planned.dispositions.clone(),
-            None => super::selection::dispositions(inventory, &start.used, start.scenarios),
-        };
+        let planned = start
+            .planned
+            .as_ref()
+            .and_then(|planned| planned.dispositions.clone());
+        let dispositions = planned.unwrap_or_else(|| {
+            super::selection::dispositions(inventory, &start.used, start.scenarios)
+        });
         record::items(store, &state.run_id, inventory, &dispositions)?;
     }
     Ok(())
@@ -406,7 +416,7 @@ fn criterion_samples(store: &Store, state: &State, artifact: &str) -> Result<()>
     if cases.is_empty() {
         return Ok(());
     }
-    let directory = crate::shared::cargo_target_directory(&state.project_root).join("criterion");
+    let directory = crate::producers::criterion_dir(&state.project_root);
     for case in &cases {
         let relative = format!("{case}/new/sample.json");
         let Some(sample) = std::fs::read(directory.join(&relative))

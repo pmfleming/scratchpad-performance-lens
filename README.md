@@ -53,8 +53,9 @@ It runs the same Criterion suites, frames, production search workflows, and
 reports, with capacity/resource scenarios selected from the union of the promise
 coverage and scale requirements. All required workload sizes and repetitions
 remain unchanged. It omits unrelated capacity/resource diagnostics and code
-history analysis. `measure all` retains the complete diagnostic suite. Use separate
-output directories to retain both runs; each command replaces selected artifacts.
+history analysis. `measure all` retains the complete diagnostic suite. Each full
+run replaces its producers' artifacts at the root of the output directory and keeps
+a copy of everything it wrote in `runs/<run-id>/`.
 
 For a targeted resource or capacity cycle, keep the full workload sweep and select scenarios:
 
@@ -65,17 +66,36 @@ splens measure capacity --scenario search_file_size_ceiling --config cycle.toml
 
 This preserves budgets, validation, adaptive repetitions and provenance, and
 records a `focused` selection in the artifact and requested scenarios in
-`measure_run.json`. Unknown scenario IDs fail before launching a probe. Use a
-separate output directory: the resulting artifact contains only the
-selected scenarios and cannot establish coverage for omitted operations.
-`--scenario` is also supported by the opt-in `residency` diagnostic; it is
-rejected for `promises` and other producers.
+`measure_run.json`. Unknown scenario IDs fail before launching a probe. It is a
+partial run (below): it writes only `runs/<run-id>/` and leaves the root artifacts
+as the last full run left them. `--scenario` is also supported by the opt-in
+`residency` diagnostic; it is rejected for `promises` and other producers.
 
 ## Selecting part of a run
 
 `splens plan` shows what a `measure` run would measure, build and launch, and how
 long the run store's history says it takes; it builds, launches and writes
 nothing. `--json` emits the plan (schema `selection_plan`).
+`splens measure` takes the same flags and runs exactly what the plan shows:
+
+```console
+splens measure promises --promise many_tabs --promise search --config splens.toml
+splens measure slowspots --bench promise_latency --case tab_reorder_latency/10000
+splens measure promises --full --require-full    # a final check: refuses any partial selection
+```
+
+A run is `full` when it selects every case its tool measures in a full run,
+otherwise `partial`; the kind is derived from the selection, never typed. A
+partial run writes only `runs/<run-id>/` under the output directory (its
+artifacts, sidecars, `measure_run.json` and its Criterion directory) and never
+writes or removes a root artifact; it measures its selected cases exactly as a
+full run does (Criterion by an exact-id filter into its own Criterion directory,
+whose produced set must equal the selection; probe scenarios by `--scenario`,
+fixture groups whole), and its last line of output is `PARTIAL: n of m gates
+run`. `measure_run.json` records the run's `run_scope` (kind, plan digest, gate
+count, the request). `--require-full` refuses a partial selection with status 4
+before anything is built.
+
 
 ```console
 splens plan promises --promise many_tabs --config splens.toml
@@ -335,8 +355,9 @@ remaining budget violations.
   contents to the measured checkout, toolchain, host, relevant environment,
   lens executable, and run time. Evidence expires after 24 hours. Missing,
   changed, failed, or stale evidence does not prove a promise. The selected
-  producer's previous artifact and sidecar are removed before invocation, so an
-  early failure cannot refresh old partial evidence. Each producer run shares a
+  producer's previous artifact and sidecar are removed before invocation in a full
+  run, so an early failure cannot refresh old partial evidence; a partial run
+  never writes or removes a root file. Each producer run shares a
   lazy context snapshot, captured after any build/benchmark work; the next producer
   gets a fresh snapshot because builds can change inputs such as `Cargo.lock`.
 - Scratchpad owns `benches/measurement_manifest.json`, listing expected Criterion

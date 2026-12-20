@@ -23,13 +23,23 @@ pub(in crate::producers) fn run_benchmarks(
     if skip {
         return None;
     }
+    let active = crate::selection::active::current();
+    let selected = active.as_ref().map(|active| active.suites(suites));
+    let suites = selected.as_deref().unwrap_or(suites);
+    let filter = |suite: &str| {
+        active
+            .as_ref()
+            .and_then(|active| active.filter(suite))
+            .into_iter()
+            .collect()
+    };
     let started = provenance::timestamp();
     // Invalidate prior run manifests before executing: partial/failing reruns cannot reuse them.
     let directory = criterion_dir(project_root);
     for suite in suites {
         let _ = std::fs::remove_file(directory.join(format!("splens-{suite}.json")));
     }
-    execute::run_suites(project_root, suites, &[], label)
+    execute::run_suites(project_root, suites, &filter, label)
         .and_then(|()| {
             let repeats = repeat::repeat_borderline(project_root, suites, started)?;
             let context = provenance::context(project_root);
@@ -39,8 +49,13 @@ pub(in crate::producers) fn run_benchmarks(
         .map(|error| error.to_string())
 }
 
-fn criterion_dir(project_root: &Path) -> PathBuf {
-    shared::cargo_target_directory(project_root).join("criterion")
+/// Where Criterion writes and the lens reads: the project's Criterion
+/// directory, or the one a partial run owns.
+pub(crate) fn criterion_dir(project_root: &Path) -> PathBuf {
+    match crate::selection::active::current() {
+        Some(active) => active.criterion_home.clone(),
+        None => shared::cargo_target_directory(project_root).join("criterion"),
+    }
 }
 
 pub(in crate::producers) fn collect_benchmarks(
@@ -49,6 +64,9 @@ pub(in crate::producers) fn collect_benchmarks(
     include: impl Fn(&Value) -> bool,
     build: fn(&str, &str, &Value, &Value) -> Value,
 ) -> (Vec<Value>, Vec<String>) {
+    let active = crate::selection::active::current();
+    let selected = active.as_ref().map(|active| active.suites(suites));
+    let suites = selected.as_deref().unwrap_or(suites);
     let _span = crate::phases::start(PhaseKind::Analysis, suites.join(", "));
     let metadata = shared::load_benchmark_metadata(root);
     let directory = criterion_dir(root);
@@ -178,6 +196,9 @@ fn validate_run(
     suites: &[&str],
     entries: &serde_json::Map<String, Value>,
 ) -> Result<()> {
+    if let Some(active) = crate::selection::active::current() {
+        return exact_run(&active, suites, entries);
+    }
     let mut expected = expected_measurements(root, suites)?;
     let observed_groups: HashSet<_> = entries
         .keys()
@@ -207,6 +228,29 @@ fn validate_run(
             "benchmark run omitted expected measurement {name}"
         );
     }
+    Ok(())
+}
+
+/// A partial run produced exactly the ids it selected in `suites`: none
+/// missing, none extra.
+fn exact_run(
+    active: &crate::selection::active::Active,
+    suites: &[&str],
+    entries: &serde_json::Map<String, Value>,
+) -> Result<()> {
+    let expected: BTreeSet<&str> = suites
+        .iter()
+        .filter_map(|suite| active.criterion.get(*suite))
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    let produced: BTreeSet<&str> = entries.keys().map(String::as_str).collect();
+    let missing: Vec<_> = expected.difference(&produced).collect();
+    let extra: Vec<_> = produced.difference(&expected).collect();
+    ensure!(
+        missing.is_empty() && extra.is_empty(),
+        "the run's Criterion cases differ from its selection: missing {missing:?}, unexpected {extra:?}"
+    );
     Ok(())
 }
 

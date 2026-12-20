@@ -4,20 +4,32 @@ use super::{MeasureOptions, ProducerSpec};
 use crate::artifacts::measure_run::StoreStatus;
 use crate::config::LensConfig;
 use crate::store::selection::{promise_scenarios, Used};
-use crate::store::writer::{RunWriter, Start};
+use crate::store::writer::{Planned, RunWriter, Start};
 use anyhow::{bail, Result};
 use std::path::Path;
 
+/// What the run store is opened with.
+pub(super) struct Opening<'a> {
+    pub(super) database: Option<&'a Path>,
+    pub(super) config_file: Option<&'a Path>,
+    pub(super) config: &'a LensConfig,
+    pub(super) selection: &'a str,
+    pub(super) selected: &'a [&'a ProducerSpec],
+    pub(super) options: &'a MeasureOptions,
+    pub(super) planned: Planned,
+}
+
 /// Opens the run store and inserts the run before anything is measured.
-pub(super) fn open(
-    database: Option<&Path>,
-    config_file: Option<&Path>,
-    config: &LensConfig,
-    selection: &str,
-    selected: &[&ProducerSpec],
-    options: &MeasureOptions,
-    run_report: &mut RunReport,
-) -> Result<RunWriter> {
+pub(super) fn open(opening: Opening<'_>, run_report: &mut RunReport) -> Result<RunWriter> {
+    let Opening {
+        database,
+        config_file,
+        config,
+        selection,
+        selected,
+        options,
+        planned,
+    } = opening;
     let used = selected
         .iter()
         .map(|spec| {
@@ -42,7 +54,7 @@ pub(super) fn open(
         used,
         scenarios: &options.scenarios,
         started_at: run_report.payload().started_at,
-        planned: None,
+        planned: Some(planned),
     });
     run_report.store(writer.record(StoreStatus::Recording))?;
     Ok(writer)

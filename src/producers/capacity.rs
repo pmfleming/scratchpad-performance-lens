@@ -162,6 +162,23 @@ fn capacity_report_for(
     scenarios: &[&CapacityScenarioSpec],
     requested: &[String],
 ) -> Result<()> {
+    // A partial run measures only its selected scenarios.
+    let (scenarios, requested) = match crate::selection::active::current() {
+        Some(active) => {
+            let all: Vec<&str> = scenarios.iter().map(|spec| spec.id).collect();
+            let chosen = active.scenarios_of("capacity_probe", &all);
+            (
+                scenarios
+                    .iter()
+                    .filter(|spec| chosen.contains(&spec.id))
+                    .copied()
+                    .collect(),
+                chosen.iter().map(|id| (*id).to_owned()).collect(),
+            )
+        }
+        None => (scenarios.to_vec(), requested.to_vec()),
+    };
+    let (scenarios, requested) = (scenarios.as_slice(), requested.as_slice());
     let events = run_sweeps(
         &config.project_root,
         "capacity_probe",

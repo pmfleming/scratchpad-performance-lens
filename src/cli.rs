@@ -12,6 +12,7 @@ use std::path::PathBuf;
 mod plan;
 mod run_report;
 mod run_store;
+mod scope;
 
 type ProducerRun = fn(&LensConfig, MeasureOptions) -> Result<()>;
 
@@ -278,6 +279,12 @@ struct MeasureArgs {
         help = "Run only this scenario; repeat for several (resources, capacity or residency only)"
     )]
     scenarios: Vec<String>,
+    #[command(flatten)]
+    selection: plan::SelectionArgs,
+    /// Refuse a partial selection (exit 4) before measuring anything: for
+    /// final checks.
+    #[arg(long)]
+    require_full: bool,
     /// The run store [default: `database` in the config file, else
     /// $XDG_STATE_HOME/splens/perf.db].
     #[arg(long)]
@@ -323,7 +330,7 @@ pub fn run_cli() -> Result<()> {
             let code = crate::machine_lock::run_locked(args.shared, args.wait_secs, &args.command)?;
             std::process::exit(code)
         }
-        Command::Measure(args) => measure(args),
+        Command::Measure(args) => scope::exit_on_status(measure(args)),
         Command::Plan(args) => plan::exit_on_usage(plan::run(args)),
         Command::Db(args) => crate::store::cli::run(args),
         Command::Catalog(args) => catalog(args),
@@ -422,40 +429,55 @@ fn schema(args: SchemaArgs) -> Result<()> {
 
 fn measure(args: MeasureArgs) -> Result<()> {
     let config = LensConfig::load(args.config.as_deref())?;
-    std::fs::create_dir_all(&config.output_dir)?;
     let options = MeasureOptions {
         skip_bench: args.skip_bench,
         fail_on_slow: args.fail_on_slow,
         index_only: args.index_only,
-        scenarios: args.scenarios,
+        scenarios: args.scenarios.clone(),
     };
-    let selected = selected_producers(&args.tool);
-    validate_measure_options(&selected, &options)?;
+    let request = args.selection.request(&args.scenarios);
+    let place = scope::prepare(&args.tool, &config, &options, request, args.require_full)?;
+    let result = measure_place(&args, &place, &options);
+    place.finish(result)
+}
+
+/// Runs the prepared run: its producers, the store, its own directory.
+fn measure_place(args: &MeasureArgs, place: &scope::Place, options: &MeasureOptions) -> Result<()> {
+    let config = &place.config;
+    std::fs::create_dir_all(&config.output_dir)?;
+    let selected = place.producers.clone();
     let mut run_report = run_report::RunReport::start(&config.output_dir, &args.tool, &selected)?;
+    run_report.run_scope(place.scope())?;
     let mut writer = run_store::open(
-        args.database.as_deref(),
-        args.config.as_deref(),
-        &config,
-        &args.tool,
-        &selected,
-        &options,
+        run_store::Opening {
+            database: args.database.as_deref(),
+            config_file: args.config.as_deref(),
+            config,
+            selection: &args.tool,
+            selected: &selected,
+            options,
+            planned: place.planned(),
+        },
         &mut run_report,
     )?;
-    let outcome = crate::launch_log::with_log(|| {
-        measure_run(
-            &args.tool,
-            &config,
-            &selected,
-            &options,
-            &mut run_report,
-            &mut writer,
-        )
+    let outcome = crate::selection::active::with(place.active(), || {
+        crate::launch_log::with_log(|| {
+            measure_run(
+                &args.tool,
+                config,
+                &selected,
+                options,
+                &mut run_report,
+                &mut writer,
+            )
+        })
     });
     if let Err(error) = &outcome {
         run_report.record_error(error);
     }
     let success = matches!(&outcome, Ok(failures) if failures.is_empty());
     run_store::complete(&mut run_report, &mut writer, success)?;
+    place.keep_full_run()?;
     let failures = outcome?;
     let store = run_store::check(&writer);
     if !failures.is_empty() {
@@ -517,11 +539,15 @@ fn prebuild(config: &LensConfig, selected: &[&ProducerSpec], options: &MeasureOp
         names
     };
     let probes = unique(&mut selected.iter().map(|producer| producer.probes));
-    let benches = if options.skip_bench {
+    let mut benches = if options.skip_bench {
         Vec::new()
     } else {
         unique(&mut selected.iter().map(|producer| producer.benchmarks))
     };
+    // A partial run builds only the suites it runs.
+    if let Some(active) = crate::selection::active::current() {
+        benches = active.suites(&benches);
+    }
     crate::builds::prebuild(&config.project_root, &probes, &benches);
 }
 

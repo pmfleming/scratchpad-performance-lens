@@ -302,6 +302,77 @@ fn exercise_event_probes(root: &std::path::Path, target: &std::path::Path) -> an
             );
         }
     }
+    partial_runs_leave_the_root_files_alone(root, target)
+}
+
+/// A focused or filtered run writes only its own directory; the full
+/// capacity artifact at the root stays byte for byte.
+fn partial_runs_leave_the_root_files_alone(
+    root: &std::path::Path,
+    target: &std::path::Path,
+) -> anyhow::Result<()> {
+    let output_dir = root.join("target/analysis");
+    let full = std::fs::read(output_dir.join("capacity_report.json"))?;
+    let measure = |args: &[&str]| {
+        splens()
+            .args(args)
+            .current_dir(root)
+            .env("CARGO_TARGET_DIR", target)
+            .output()
+    };
+    for args in [
+        vec!["measure", "capacity", "--scenario", "tab_count_ceiling"],
+        vec!["measure", "capacity", "--case", "tab_count_ceiling"],
+    ] {
+        let output = measure(&args)?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            stdout.lines().last(),
+            Some("PARTIAL: 0 of 0 gates run"),
+            "{stdout}"
+        );
+    }
+    let refused = measure(&[
+        "measure",
+        "capacity",
+        "--case",
+        "tab_count_ceiling",
+        "--require-full",
+    ])?;
+    assert_eq!(refused.status.code(), Some(4));
+    assert_eq!(
+        std::fs::read(output_dir.join("capacity_report.json"))?,
+        full
+    );
+    let mut kinds = Vec::new();
+    for entry in std::fs::read_dir(output_dir.join("runs"))? {
+        let directory = entry?.path();
+        let run: Value =
+            serde_json::from_slice(&std::fs::read(directory.join("measure_run.json"))?)?;
+        let kind = run["run_scope"]["kind"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if kind == "partial" {
+            let report: Value =
+                serde_json::from_slice(&std::fs::read(directory.join("capacity_report.json"))?)?;
+            assert_eq!(report["scenarios"].as_array().unwrap().len(), 1);
+            assert_eq!(
+                report["meta"]["requested_scenarios"],
+                json!(["tab_count_ceiling"])
+            );
+        } else {
+            assert!(directory.join("measure_run.json").is_file());
+        }
+        kinds.push(kind);
+    }
+    assert_eq!(kinds.iter().filter(|kind| *kind == "partial").count(), 2);
+    assert!(kinds.iter().all(|kind| kind == "partial" || kind == "full"));
     Ok(())
 }
 
@@ -367,14 +438,15 @@ fn assert_probe_runs_stored(root: &std::path::Path) -> anyhow::Result<()> {
     assert_stored(root, "capacity", "capacity_report.json")
 }
 
-/// The latest `selection` run of the project at `root` is in the run store:
+/// The latest full `selection` run of the project at `root` (the one whose
+/// files are at the root of the output directory) is in the run store:
 /// the files it left export byte for byte, and every case of `file` has a
 /// row with its sample count and budget verdict.
 fn assert_stored(root: &std::path::Path, selection: &str, file: &str) -> anyhow::Result<()> {
     let analysis = root.join("target/analysis");
     let run_id = query(
         root,
-        &format!("SELECT r.run_id FROM run r JOIN project p ON p.project_id = r.project_id WHERE r.selection = '{selection}' AND p.first_seen_path = '{}' ORDER BY r.started_at DESC LIMIT 1", std::fs::canonicalize(root)?.display()),
+        &format!("SELECT r.run_id FROM run r JOIN project p ON p.project_id = r.project_id WHERE r.selection = '{selection}' AND r.kind = 'full' AND p.first_seen_path = '{}' ORDER BY r.started_at DESC LIMIT 1", std::fs::canonicalize(root)?.display()),
     )?
     .pop()
     .expect("the run is stored");

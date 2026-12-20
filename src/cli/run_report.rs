@@ -138,6 +138,14 @@ impl RunReport {
         self.save()
     }
 
+    pub(super) fn run_scope(
+        &mut self,
+        scope: crate::artifacts::selection_plan::RunScope,
+    ) -> Result<()> {
+        self.payload.run_scope = Some(scope);
+        self.save()
+    }
+
     pub(super) fn payload(&self) -> &MeasureRunArtifact {
         &self.payload
     }

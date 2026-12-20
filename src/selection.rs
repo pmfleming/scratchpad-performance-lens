@@ -1,6 +1,7 @@
 //! Run selection: which inventory cases a run measures, decided before it
 //! builds or launches anything, and what that means for the run (full or
 //! partial, which producers run, which promises it can evaluate).
+pub(crate) mod active;
 pub(crate) mod history;
 pub(crate) mod marks;
 mod render;

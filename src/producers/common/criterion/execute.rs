@@ -13,12 +13,19 @@ use std::process::{Command, Stdio};
 /// and SVG report; the JSON the lens reads and the baseline comparison stay.
 /// The executable comes from the run's single `cargo bench --no-run`, or
 /// from Cargo now when no run built it.
-pub(super) fn run_suites(root: &Path, suites: &[&str], args: &[&str], label: &str) -> Result<()> {
+pub(super) fn run_suites(
+    root: &Path,
+    suites: &[&str],
+    args: &dyn Fn(&str) -> Vec<String>,
+    label: &str,
+) -> Result<()> {
     eprintln!("{label}");
     let mut ordered = suites.to_vec();
     ordered.sort_unstable();
     for suite in ordered {
-        run_suite(root, suite, args)?;
+        let args = args(suite);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        run_suite(root, suite, &args)?;
     }
     Ok(())
 }
