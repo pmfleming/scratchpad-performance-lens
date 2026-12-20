@@ -160,6 +160,10 @@ none works as before.
 - `control`: `true` on such a manifest entry, or `control_parameters` (a list
   of declared parameters) on a Criterion group. A partial run also measures
   the declared controls, marked `control`.
+- `criterion_marks`: a top-level manifest object marking, by group, Criterion
+  groups whose metadata the project does not own (the lens's built-in fallback,
+  which a project metadata entry would replace): `{"GROUP": {"tags": [..],
+  "control_parameters": [..]}}`.
 - `decided_failure_factor`: a number above 1, top-level in the manifest or on a
   `capacity_budgets` or `resource_budgets` entry (which wins). A probe launch
   stops once a finished repetition is over its budget by that factor; see

@@ -10,10 +10,27 @@
 //!   `benches/search_benchmark_targets.json`, a Criterion group may carry
 //!   `"tags": [..]` (every parameter of the group) and
 //!   `"control_parameters": [..]` (those parameters are controls).
+//! - A Criterion group whose metadata the project does not own (it uses the
+//!   lens's built-in fallback, which a project entry would replace) is marked
+//!   in the manifest's top-level `criterion_marks`, by group, with the same
+//!   two fields.
 use crate::store::inventory::Inventory;
 use anyhow::{bail, ensure, Result};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// The manifest section that marks Criterion groups whose metadata the project
+/// does not own (the lens's built-in fallback): `{"GROUP": {"tags": [..],
+/// "control_parameters": [..]}}`.
+pub(crate) const CRITERION_MARKS: &str = "criterion_marks";
+
+/// The manifest's Criterion marks by group.
+fn criterion_marks(manifest: &Value) -> HashMap<String, Value> {
+    manifest[CRITERION_MARKS]
+        .as_object()
+        .map(|groups| groups.clone().into_iter().collect())
+        .unwrap_or_default()
+}
 
 /// The fields that mark a case for selection and never define it.
 pub(crate) const FIELDS: [&str; 3] = ["tags", "control", "control_parameters"];
@@ -36,20 +53,35 @@ impl Marks {
         let mut marks = Self::default();
         for case in &inventory.cases {
             let group = case.group.as_deref().unwrap_or_default();
-            let entry = match case.kind {
-                "criterion" => metadata.get(group).unwrap_or(&Value::Null),
-                kind => &manifest[kind][group],
+            let entries = match case.kind {
+                "criterion" => [
+                    metadata.get(group).unwrap_or(&Value::Null),
+                    &manifest[CRITERION_MARKS][group],
+                ],
+                kind => [&manifest[kind][group], &Value::Null],
             };
-            let tags = tag_list(entry, &case.case_id)?;
-            if !tags.is_empty() {
-                marks.tags.insert(case.case_id.clone(), tags);
-            }
-            if is_control(entry, case.kind, case.parameter.as_deref(), &case.case_id)? {
-                marks.controls.insert(case.case_id.clone());
+            for entry in entries {
+                marks.add(entry, case)?;
             }
         }
         marks.check_control_parameters(inventory, metadata)?;
+        marks.check_control_parameters(inventory, &criterion_marks(manifest))?;
         Ok(marks)
+    }
+
+    /// The marks `entry` puts on `case`.
+    fn add(&mut self, entry: &Value, case: &crate::store::inventory::CaseDef) -> Result<()> {
+        let tags = tag_list(entry, &case.case_id)?;
+        if !tags.is_empty() {
+            self.tags
+                .entry(case.case_id.clone())
+                .or_default()
+                .extend(tags);
+        }
+        if is_control(entry, case.kind, case.parameter.as_deref(), &case.case_id)? {
+            self.controls.insert(case.case_id.clone());
+        }
+        Ok(())
     }
 
     /// Every case carrying `tag`.
@@ -220,5 +252,32 @@ mod tests {
             });
             assert!(Marks::read(&inventory, &manifest, &metadata).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod manifest_marks {
+    use super::Marks;
+    use serde_json::json;
+
+    #[test]
+    fn groups_without_project_metadata_are_marked_in_the_manifest() {
+        let manifest = json!({
+            "suites": {"frame_budget": {"ui_render_frame_120hz": ["steady_workspace"]}},
+            "criterion_marks": {"ui_render_frame_120hz": {"tags": ["frames"], "control_parameters": ["steady_workspace"]}},
+        });
+        let text = manifest.to_string();
+        let files = |path: &str| {
+            (path == "benches/measurement_manifest.json").then(|| text.clone().into_bytes())
+        };
+        let inventory = crate::store::inventory::read("read_at_run_start", &files).unwrap();
+        let metadata = crate::shared::benchmark_metadata_from(&|_| None);
+        let marks = Marks::read(&inventory, &manifest, &metadata).unwrap();
+        let case = "criterion/ui_render_frame_120hz/steady_workspace";
+        assert!(marks.tagged("frames").contains(case));
+        assert!(marks.controls.contains(case));
+        let mut wrong = manifest;
+        wrong["criterion_marks"]["ui_render_frame_120hz"]["control_parameters"] = json!(["other"]);
+        assert!(Marks::read(&inventory, &wrong, &metadata).is_err());
     }
 }
