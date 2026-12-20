@@ -22,6 +22,14 @@ pub(crate) fn full_plan_digest(config: &LensConfig, tool: &str) -> Result<String
 }
 
 pub(super) fn measure(args: MeasureArgs) -> Result<()> {
+    if args.fast.fast {
+        if args.tool == "frames" {
+            return Err(crate::selection::usage(
+                "--fast screens promise cases; development frame cases are measured once already (measure frames)",
+            ));
+        }
+        return super::fast::measure(&args);
+    }
     if args.tool == "frames" {
         let frames = crate::frames::measure::FramesArgs {
             config: args.config.clone(),
@@ -29,6 +37,7 @@ pub(super) fn measure(args: MeasureArgs) -> Result<()> {
             request: args.selection.frames_request()?,
             require_full: args.require_full,
             json: false,
+            parent_run_id: None,
         };
         return crate::frames::measure::measure(&frames, std::env::args().skip(1).collect());
     }
@@ -49,7 +58,7 @@ pub(super) fn measure(args: MeasureArgs) -> Result<()> {
 
 /// Runs the prepared run: its producers, the store, its own directory, and
 /// for a partial run its outcomes (left in `partial`).
-fn measure_place(
+pub(super) fn measure_place(
     args: &MeasureArgs,
     place: &scope::Place,
     options: &MeasureOptions,

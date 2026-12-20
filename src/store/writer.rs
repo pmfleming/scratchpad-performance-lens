@@ -45,6 +45,8 @@ pub(crate) struct Planned {
     /// The plan's digest and dispositions; none without an inventory.
     pub(crate) digest: Option<String>,
     pub(crate) dispositions: Option<Vec<super::record::Disposition>>,
+    /// The run that started this one (a fast screen's full check).
+    pub(crate) parent_run_id: Option<String>,
 }
 
 /// What the writer has written so far.
@@ -214,6 +216,22 @@ impl RunWriter {
         self.store = None;
     }
 
+    /// The store, while writing to it has not failed: for reading.
+    pub(crate) fn store(&self) -> Option<&Store> {
+        self.store.as_ref()
+    }
+
+    /// The run's id in the store.
+    pub(crate) fn run_id(&self) -> &str {
+        &self.state.run_id
+    }
+
+    /// Writes rows of the run other than a producer's (a fast screen's), in
+    /// one transaction, as every other write: a failure stops all writing.
+    pub(crate) fn rows(&mut self, label: &str, work: impl FnOnce(&Store, &str) -> Result<()>) {
+        self.attempt(label, |store, state| work(store, &state.run_id));
+    }
+
     /// Runs `work` in one transaction unless the store already failed; a
     /// failure is kept and ends all further writing.
     fn attempt(&mut self, label: &str, work: impl FnOnce(&Store, &mut State) -> Result<()>) {
@@ -293,6 +311,10 @@ fn start_run(
                 .planned
                 .as_ref()
                 .and_then(|planned| planned.digest.clone()),
+            parent_run_id: start
+                .planned
+                .as_ref()
+                .and_then(|planned| planned.parent_run_id.clone()),
         },
     )?;
     if let Some(inventory) = inventory {

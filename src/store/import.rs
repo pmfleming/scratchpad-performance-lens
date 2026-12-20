@@ -302,6 +302,7 @@ impl Written<'_> {
             started_at: record.started_at,
             kind: None,
             plan_digest: None,
+            parent_run_id: None,
         };
         record::run(store, &new)
     }

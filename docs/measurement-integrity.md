@@ -589,6 +589,123 @@ promise outcomes and baselines for the run).
   printed with `--json`) and the store's `frame_run`, `frame_item`,
   `frame_launch`, `frame_result`, `ab_block` and `ab_verdict` rows.
 
+## Fast screens
+
+`splens measure promises --fast` (or one measuring producer: `slowspots`,
+`frame-metrics`, `search-workflows`, `capacity`, `resources`) assumes
+everything is fine: it measures every selected case once, compares each with
+a frozen reference, and measures again only what it did not expect. A fast
+screen is never promise evidence: it has no gate or promise outcome, no
+baseline, no control reference, and nothing that reads history for a promise
+run, a reference or an A/B threshold reads it.
+
+- **Once.** One process per independent scenario or declared fixture group
+  (whole, in declared order, every workload and correctness check kept), one
+  Criterion estimate per exact id asking for 1 s warm-up and 2 s measurement,
+  one trial per search workflow endpoint (`SCRATCHPAD_WORKFLOW_REPETITIONS=1`
+  on that child only), each frame probe once. The fast protocol explicitly does
+  not meet a manifest's `min_independent_launches`, the near-budget relaunch or
+  the 50-sample near-budget repeat; the normal protocol keeps them all
+  (`launches_wanted` in `producers/common/probe.rs`). Counts are never
+  manufactured: a capacity launch's three internal repetitions stay three.
+- **Observations.** Per coordinate (case, workload, metric): Criterion
+  `mean_ns`; capacity, the median of the first launch's repetitions per
+  workload; resources, the first launch's value at the budget's metric
+  pointer per workload; workflows, the first trial (`first_trial_ms`), never a
+  thirty-trial median; frame probes, `mean_ms`; and per case a `status`
+  coordinate with its failure (kind, last completed and stalled workload).
+  History is read with the same code from the store's artifacts, first launch
+  only, so a near-budget relaunch never moves a reference.
+- **Protocol.** A Criterion case's protocol is `criterion:1s+2s:mean` when its
+  samples measured at most 3 s (the requested window was used) and
+  `criterion:suite-windows:mean` otherwise; a normal run's are always the
+  latter. Observations are compared only with a reference of the same
+  protocol, so a case whose suite honours the short windows has no normal-run
+  reference: it is unreferenced until a fast reference exists. (A group that
+  fixes 1 s + 2 s itself, such as `promise_latency`'s, is indistinguishable and
+  treated the same way.)
+- **Frozen references.** Per coordinate, case definition (`case_def_id`),
+  protocol and machine (`env_id`): `fast_reference` rows, pinned once and kept
+  until a person pins another (`splens pin --run RUN [--case ...]`), which
+  supersedes it; superseded references are kept. A fast observation never
+  moves a reference. Without a pinned reference, the case's newest eligible
+  normal-protocol run is pinned at first use. Eligible: on the same
+  environment, finished and sealed, not asserted by an import, sources
+  unchanged, the case selected under the same definition, and the producer
+  that timed it quiet: hash control `stable` and within 1.10 between before
+  and after, the machine quiet at both ends by the quiet-machine limits
+  (load, CPU pressure, power, temperature). A failed run holds usable cases;
+  the first artifact reporting a case decides (`slowspots` before the `search`
+  reader). A verified import gives provisional references. A reference whose
+  observation is older than 30 days is shown as stale and still compared. With
+  no eligible history a case is `unreferenced`: judged on its budget only, and
+  its first clean first-pass observation (no failure, its block not
+  quarantined) becomes a provisional reference, marked so until pinned from a
+  normal run.
+- **Band.** In log space around the reference, inclusive. Floors 1.15 for
+  Criterion (and development frames, A/B pairs) and 1.20 for probe scenarios;
+  the manifest's `fast_band_floors` (`{"criterion": ..., "probe": ...}`) and
+  `--band-floor KIND=FACTOR` set them. With eight or more eligible
+  observations of one build (one source revision on the environment) in the
+  latest twenty eligible runs, the larger of the floor and 2.5 robust standard
+  deviations (1.4826 MAD) of their logs, frozen at pin time; above 1.5 the
+  case is `unstable` and the band is held at 1.5.
+- **Unexpected.** Outside the band, slower or faster; a budget category other
+  than the reference's, either way, even inside the band; a workload the
+  reference measured missing; a failure the reference did not have, a failure
+  at another step, or a recovery. Being near a budget triggers nothing. A
+  failure equal to the reference's (same kind, last completed and stalled
+  workload) is `known`: shown every time, not repeated, and by itself not a
+  reason for a nonzero exit.
+- **Again.** After the first sweep, only the cases with an unexpected
+  coordinate run again (with their fixture groups and indivisible producers,
+  whose other cases are rerun but not scored). The same coordinate on the same
+  side twice is `changed`; a second that disagrees asks for a third (two of
+  three; `transient` when the two after the first are inside, `unresolved`
+  when an opposite side is among them). Never more than three observations;
+  every observation is kept (`fast_observation`); the decision is the vote. A
+  new failure is not voted on: it goes to the full check.
+- **Quarantine.** A producer whose first pass's hash control moved more than
+  1.10 (or was noisy), or whose referenced cases fell outside on one side for
+  more than a quarter of them (and at least two), is repeated once after a
+  quiet machine. Only the replacement is scored; if it shows the same, those
+  cases have been seen twice (the vote decides them).
+- **Then the full check.** The cases left `changed`, `unresolved` or
+  `new_failure` run once more as a normal partial run (exact-case selection,
+  normal minima, windows and near-budget repeats, with their required
+  companions; `--escalate-promises` takes every promise resting on one of them
+  instead), a child run linked by `run.parent_run_id`, in its own directory.
+  `--screen-only` prints its exact command instead. A fast observation is never
+  a sample of the full check. Per coordinate the child's normal observation
+  `confirms` (same side or category), `clears` (inside) or is `incomparable`
+  (another protocol, opposite side, not measured).
+- **Exit status.** 0: nothing new and adverse remains (known failures and
+  unreferenced cases listed; a confirmed speedup reported). 1: a worsening the
+  screen confirmed (unless its full check cleared it), a new failure (confirmed
+  by its full check when one ran), or an unresolved case the full check
+  confirmed. 3: unresolved, a failure seen once and not again, the machine not
+  quiet, a producer that failed, the sources changed. 2 usage; 4
+  `--require-full` (a fast screen is never full), before anything is built.
+- **Written.** `runs/<run-id>/` only (each pass in `pass-N/`, a replacement in
+  `pass-1-replacement/`), `fast-screen.json` (schema `fast_screen`) and
+  `fast-screen.md`; the first and last lines of output say `FAST SCREEN`; the
+  store's `run` row is always `partial` with a `fast_run` row, its
+  observations and words in `fast_observation` and `fast_decision`, its new
+  references in `fast_reference`. Its launches are not stored as `launch` rows,
+  so no history read for a promise run, a plan's expected minutes or a control
+  sees them.
+- **How wrong it can be.** For one coordinate with a correct reference, normal
+  log errors of spread s and a band of factor k: an unchanged case is repeated
+  with probability 2p, p = 1 - Φ(ln k / s), and still called changed with
+  2p²(2 - p); a real ratio r is caught (called changed slower) with
+  q²(2 - q), q = Φ((ln r - ln k) / s). `plan --fast` and `fast-screen.json`
+  print these for the store's first A-against-A launch pairs on this machine
+  (else stage L4's 25 recorded pairs, s = 0.0771): at 1.15 an unchanged case is
+  repeated 7.0% of the time and persists 0.48%; +5%, +10% and +20% are caught
+  3%, 14% and 65% of the time. **A quiet screen is not proof**: a 5% change is
+  almost always missed and 10% usually is. Instruction counts (a later stage)
+  can take the same reference, band, vote and full check with a band near 1.02.
+
 ## Machine lock
 
 Timing needs the machine to itself. `splens measure` takes the machine lock

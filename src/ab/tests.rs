@@ -8,7 +8,7 @@
 //! store and readings of its own, so it never waits for or blocks the real
 //! lock and can be stopped at a named point as a crash would stop it.
 use crate::frames::testing::{
-    bench, bench_named, cargo, config, exit_code, expect, explain, texts, Case, CASES,
+    bench, bench_named, cargo, config, exit_code, expect, explain, quiet, texts, Case, CASES,
 };
 use crate::store::Store;
 use clap::Parser;
@@ -110,13 +110,6 @@ impl Lab {
     fn of(&self, run: &str, sql: &str) -> Vec<String> {
         texts(&self.store(), &sql.replace('?', &format!("'{run}'")))
     }
-}
-
-fn quiet() -> Value {
-    json!({"loadavg": "0.50 0.50 0.50 1/100 1",
-        "cpu_pressure": "some avg10=0.00 avg60=0.00 avg300=0.00 total=0",
-        "io_pressure": "some avg10=0.00 avg60=0.00 avg300=0.00 total=0",
-        "power_supplies": {}, "temperatures_millicelsius": {}})
 }
 
 /// Another job competes for the CPUs; storage is busy too.

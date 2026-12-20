@@ -40,6 +40,10 @@ const TABLES: &[&str] = &[
     "frame_result",
     "ab_block",
     "ab_verdict",
+    "fast_run",
+    "fast_reference",
+    "fast_observation",
+    "fast_decision",
 ];
 
 /// A description of `store` for people.

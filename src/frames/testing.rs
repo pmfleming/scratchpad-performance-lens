@@ -219,3 +219,19 @@ pub(crate) fn exit_code(error: &anyhow::Error) -> i32 {
     }
     1
 }
+
+/// A quiet machine as `environment::conditions` reads it.
+pub(crate) fn quiet() -> serde_json::Value {
+    serde_json::json!({"loadavg": "0.50 0.50 0.50 1/100 1",
+        "cpu_pressure": "some avg10=0.00 avg60=0.00 avg300=0.00 total=0",
+        "io_pressure": "some avg10=0.00 avg60=0.00 avg300=0.00 total=0",
+        "power_supplies": {}, "temperatures_millicelsius": {}})
+}
+
+/// Asserts that the store refuses each statement with an error saying so.
+pub(crate) fn refuses(store: &crate::store::Store, refused: &[(&str, &str)]) {
+    for (sql, says) in refused {
+        let error = store.execute(sql, Vec::new()).unwrap_err();
+        assert!(format!("{error:#}").contains(says), "{error:#}");
+    }
+}

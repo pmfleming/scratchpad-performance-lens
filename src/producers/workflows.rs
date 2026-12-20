@@ -99,18 +99,7 @@ pub fn search_workflows(config: &LensConfig, _: MeasureOptions) -> Result<()> {
             Ok(payload)
         };
         let mut payload = run()?;
-        let near = payload["scenarios"].as_array().unwrap().iter().any(|row| {
-            row["median_ms"]
-                .as_f64()
-                .zip(row["threshold_ms"].as_f64())
-                .is_some_and(|(ms, budget)| budget > 0.0 && (0.9..=1.1).contains(&(ms / budget)))
-        });
-        if near {
-            for _ in 0..2 {
-                let more = run()?;
-                merge_trials(&mut payload, &more)?;
-            }
-        }
+        repeat_near_budget(&mut payload, &run)?;
         diagnostics::annotate(&mut payload);
         contract::annotate(&mut payload, &manifest);
         Ok(payload)
@@ -129,6 +118,32 @@ pub fn search_workflows(config: &LensConfig, _: MeasureOptions) -> Result<()> {
         super::render::render_search_workflows(&payload),
         failure,
     )
+}
+
+/// Two more launches, merged, when a workflow lands within 10% of its
+/// budget. A fast screen never relaunches near a budget: it repeats what
+/// is unexpected itself.
+fn repeat_near_budget(
+    payload: &mut serde_json::Value,
+    run: &dyn Fn() -> Result<serde_json::Value>,
+) -> Result<()> {
+    let near = payload["scenarios"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|row| {
+            row["median_ms"]
+                .as_f64()
+                .zip(row["threshold_ms"].as_f64())
+                .is_some_and(|(ms, budget)| budget > 0.0 && (0.9..=1.1).contains(&(ms / budget)))
+        });
+    if near && !crate::fast::protocol() {
+        for _ in 0..2 {
+            let more = run()?;
+            merge_trials(payload, &more)?;
+        }
+    }
+    Ok(())
 }
 
 fn merge_trials(payload: &mut serde_json::Value, more: &serde_json::Value) -> Result<()> {

@@ -28,6 +28,8 @@ pub(crate) struct FramesArgs {
     pub(crate) request: Request,
     pub(crate) require_full: bool,
     pub(crate) json: bool,
+    /// The fast run whose full check this run is.
+    pub(crate) parent_run_id: Option<String>,
 }
 
 /// Builds every frame suite of the project once (`cargo bench --no-run`,
@@ -161,6 +163,7 @@ pub(crate) fn measure(args: &FramesArgs, arguments: Vec<String>) -> Result<()> {
             resumed_from: None,
         },
         items: &selection.items,
+        parent_run_id: args.parent_run_id.clone(),
     };
     let opened = store::open(&database, &opening);
     let run = Run {

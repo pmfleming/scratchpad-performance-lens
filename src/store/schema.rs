@@ -33,6 +33,10 @@ pub(crate) const STEPS: &[Step] = &[
         version: 4,
         sql: include_str!("schema/v4.sql"),
     },
+    Step {
+        version: 5,
+        sql: include_str!("schema/v5.sql"),
+    },
 ];
 
 impl Step {

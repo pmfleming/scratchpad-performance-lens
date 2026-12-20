@@ -28,6 +28,8 @@ pub(crate) struct Opening<'a> {
     pub(crate) started_at: f64,
     pub(crate) frame_run: FrameRunRow,
     pub(crate) items: &'a [Item],
+    /// The run that started this one (a fast screen's full check).
+    pub(crate) parent_run_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -145,6 +147,7 @@ pub(crate) fn begin(store: &Store, opening: &Opening<'_>) -> Result<()> {
                 started_at: opening.started_at,
                 kind: Some(opening.kind),
                 plan_digest: None,
+                parent_run_id: opening.parent_run_id.clone(),
             },
         )?;
         insert(store, "frame_run", &opening.frame_run, Conflict::Fail)?;
@@ -314,6 +317,7 @@ mod tests {
                 resumed_from: None,
             },
             items,
+            parent_run_id: None,
         }
     }
 
@@ -327,17 +331,17 @@ mod tests {
             reason: "selected".into(),
         }];
         begin(&store, &opening("ab-1", dir.path(), "partial", &items)).unwrap();
-        for (sql, says) in [
+        crate::frames::testing::refuses(
+            &store,
+            &[
             ("INSERT INTO gate_outcome(run_id, kind, gate_id) VALUES('ab-1', 'criterion', 'x')", "no gate outcomes"),
             ("INSERT INTO promise_outcome(run_id, promise_id) VALUES('ab-1', 'many_tabs')", "no promise outcomes"),
             (
                 "INSERT INTO baseline(baseline_id, project_id, name, run_id, accepted_at) SELECT 'b', project_id, 'n', run_id, 0 FROM run WHERE run_id = 'ab-1'",
                 "never a baseline",
             ),
-        ] {
-            let refused = store.execute(sql, Vec::new()).unwrap_err();
-            assert!(format!("{refused:#}").contains(says), "{refused:#}");
-        }
+        ],
+        );
         let full = begin(&store, &opening("ab-2", dir.path(), "full", &items)).unwrap_err();
         assert!(format!("{full:#}").contains("never a full run"), "{full:#}");
         let item = store

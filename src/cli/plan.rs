@@ -118,6 +118,13 @@ pub(crate) struct PlanArgs {
     /// The run store whose history gives the expected time [default: as measure].
     #[arg(long)]
     database: Option<PathBuf>,
+    /// What a fast screen (`measure --fast`) would run: its references and
+    /// bands per case, its expected minutes and how often it is wrong.
+    #[arg(long)]
+    fast: bool,
+    /// With --fast: a band floor, `criterion=1.15` or `probe=1.20` (repeatable).
+    #[arg(long = "band-floor", value_name = "KIND=FACTOR", requires = "fast")]
+    band_floors: Vec<String>,
 }
 
 /// `splens plan ab …`.
@@ -141,6 +148,17 @@ pub(crate) fn run(args: PlanArgs) -> Result<()> {
             request: args.selection.frames_request()?,
             require_full: false,
             json: args.json,
+            parent_run_id: None,
+        });
+    }
+    if args.fast {
+        args.selection.refuse_globs()?;
+        return super::fast::preview::run(&super::fast::preview::Asked {
+            tool: &args.tool,
+            config: args.config.as_deref(),
+            database: args.database.as_deref(),
+            request: args.selection.request(&[]),
+            band_floors: &args.band_floors,
         });
     }
     args.selection.refuse_globs()?;

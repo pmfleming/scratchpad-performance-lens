@@ -253,6 +253,36 @@ per span kind and run), `promise_history` (each promise's outcome over runs).
    tables only when it has rows in them, so every seal written before the
    step stays valid.
 
+5. Fast screens (`src/store/schema/v5.sql`), never promise evidence:
+   - `fast_run`: what a fast run screened (tool, selected cases, band floors,
+     seed, whether it only printed its full check). Its `run` row is always
+     `partial` (trigger); a run with a gate outcome, promise outcome or
+     baseline cannot become one, and a fast run can have none of them
+     (triggers in both orders).
+   - `fast_reference`: a frozen reference per coordinate, case definition,
+     protocol and machine: value, budget category, failure signature, the
+     band's half-width and the observations behind it, whether it is
+     unstable, the run it came from, its origin (`history`, `pinned`,
+     `fast`), whether it is provisional (one from a fast run must be),
+     when it was observed and pinned, and why. One current reference per key
+     (a partial unique index); a new pin sets `superseded_by` on the old one,
+     once; nothing else changes and nothing is deleted. Not run-scoped: no
+     seal covers it.
+   - `fast_observation`: every observation of a fast run in order: pass,
+     attempt (a quarantined block's replacement is attempt 1), coordinate,
+     protocol, value, category, failure, what it showed (`mark`) and whether
+     it is scored.
+   - `fast_decision`: each coordinate's word (`expected`, `unreferenced`,
+     `known`, `changed`, `transient`, `unresolved`, `new_failure`), its
+     reference and band, its observations, and the full check's run, value
+     and verdict (`confirms`, `clears`, `incomparable`).
+   - Views `fast_overview` (fast runs with their word counts and full checks)
+     and `fast_reference_current_view`.
+
+   The full check is an ordinary partial run whose `run.parent_run_id` names
+   the fast run. A run's seal hashes the fast tables only when it has rows in
+   them.
+
 A store that lacks a later additive step is read as it is by the reading
 commands (`db query`, `db runs`, `db info`, `db check`, `db export`) and by
 `splens plan`'s history, which uses step 1's columns only; it is never

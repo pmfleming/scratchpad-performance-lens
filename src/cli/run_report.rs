@@ -51,6 +51,17 @@ impl RunReport {
         Ok(report)
     }
 
+    /// Adds a row for a producer not named at the start (a fast screen's
+    /// passes run their producers again, each under its own label).
+    pub(super) fn add_producer(&mut self, producer: &ProducerSpec) -> Result<()> {
+        self.payload.producers.push(ProducerRun {
+            tool: producer.tool.into(),
+            artifact: producer.artifact.into(),
+            ..ProducerRun::default()
+        });
+        self.save()
+    }
+
     pub(super) fn begin(&mut self, producer: &ProducerSpec, options: MeasureOptions) -> Result<()> {
         self.claim_run_phases();
         let row = self.row(producer);

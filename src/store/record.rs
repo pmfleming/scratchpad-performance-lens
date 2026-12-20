@@ -78,10 +78,11 @@ const ENVIRONMENT: [&str; 9] = [
     "probe_environment",
 ];
 
-/// The stable environment a provenance context names; `None` without one.
-pub(crate) fn environment(store: &Store, context: &Value) -> Result<Option<String>> {
+/// The stable identity of a provenance context's environment, as text, and
+/// its hash (the environment's id); `None` without an environment.
+pub(crate) fn environment_identity(context: &Value) -> Option<(String, String)> {
     if context["measurement_environment"].is_null() {
-        return Ok(None);
+        return None;
     }
     let identity: serde_json::Map<String, Value> = ENVIRONMENT
         .iter()
@@ -89,6 +90,14 @@ pub(crate) fn environment(store: &Store, context: &Value) -> Result<Option<Strin
         .collect();
     let identity = Value::Object(identity).to_string();
     let env_id = super::sha256_hex(identity.as_bytes());
+    Some((identity, env_id))
+}
+
+/// The stable environment a provenance context names; `None` without one.
+pub(crate) fn environment(store: &Store, context: &Value) -> Result<Option<String>> {
+    let Some((identity, env_id)) = environment_identity(context) else {
+        return Ok(None);
+    };
     let row = rows::Environment {
         env_id: &env_id,
         host: context["host"].as_str(),
@@ -174,6 +183,8 @@ pub(crate) struct NewRun {
     /// `full` or `partial`, for a run that recorded its selection.
     pub(crate) kind: Option<&'static str>,
     pub(crate) plan_digest: Option<String>,
+    /// The run that started this one (a fast screen's full check).
+    pub(crate) parent_run_id: Option<String>,
 }
 
 pub(crate) fn run(store: &Store, run: &NewRun) -> Result<()> {
@@ -199,6 +210,7 @@ pub(crate) fn run(store: &Store, run: &NewRun) -> Result<()> {
         status: "running",
         kind: run.kind,
         plan_digest: run.plan_digest.as_deref(),
+        parent_run_id: run.parent_run_id.as_deref(),
     };
     insert(store, "run", &row, Conflict::Fail).map(drop)
 }

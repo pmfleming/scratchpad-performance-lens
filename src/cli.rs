@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 mod controls;
+mod fast;
 mod partial;
 mod plan;
 pub(crate) mod run;
@@ -202,6 +203,9 @@ enum Command {
     Ab(crate::ab::AbArgs),
     /// The run store: where every measure run and imported result directory is kept.
     Db(crate::store::cli::DbArgs),
+    /// Make a run's clean first observations the references fast screens
+    /// compare with (the current ones are superseded and kept).
+    Pin(crate::fast::pin::PinArgs),
     /// Run a command under the machine lock: exclusive (timing) unless --shared
     /// (builds and tests). The command sees SPLENS_MACHINE_LOCK and does not
     /// take the lock again.
@@ -265,7 +269,7 @@ struct ConfigArgs {
     config: Option<PathBuf>,
 }
 
-#[derive(Debug, Parser)]
+#[derive(Clone, Debug, Parser)]
 struct MeasureArgs {
     #[arg(default_value = "all", value_parser = measure_selection_values())]
     tool: String,
@@ -295,6 +299,8 @@ struct MeasureArgs {
     /// $XDG_STATE_HOME/splens/perf.db].
     #[arg(long)]
     database: Option<PathBuf>,
+    #[command(flatten)]
+    fast: fast::FastArgs,
 }
 
 fn measure_selection_values() -> PossibleValuesParser {
@@ -340,6 +346,7 @@ pub fn run_cli() -> Result<()> {
         Command::Plan(args) => scope::exit_on_status(plan::run(args)),
         Command::Ab(args) => scope::exit_on_status(crate::ab::ab(&args)),
         Command::Db(args) => crate::store::cli::run(args),
+        Command::Pin(args) => scope::exit_on_status(crate::fast::pin::run(&args)),
         Command::Catalog(args) => catalog(args),
         Command::Telemetry(args) => telemetry(args),
         Command::Schema(args) => schema(args),
@@ -684,6 +691,20 @@ fn title_case(tool: &str) -> String {
         .map(crate::shared::capitalize)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Runs `splens ARGS…` in this process (tests run it in a child process
+/// with their own lock, store and injected readings).
+#[cfg(test)]
+pub(crate) fn dispatch(args: &[&str]) -> Result<()> {
+    let cli = Cli::try_parse_from(std::iter::once("splens").chain(args.iter().copied()))?;
+    match cli.command {
+        Command::Measure(args) => run::measure(args),
+        Command::Plan(args) => plan::run(args),
+        Command::Ab(args) => crate::ab::ab(&args),
+        Command::Pin(args) => crate::fast::pin::run(&args),
+        _ => anyhow::bail!("not dispatched in tests"),
+    }
 }
 
 #[cfg(test)]

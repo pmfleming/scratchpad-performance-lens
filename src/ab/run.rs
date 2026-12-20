@@ -312,6 +312,7 @@ fn begin(
             resumed_from: carry.map(|carry| carry.from.clone()),
         },
         items: &items,
+        parent_run_id: args.parent_run_id.clone(),
     };
     frame_store::begin(store, &opening)?;
     store.transaction(|store| frame_store::missing(store, run_id, &setup.missing))

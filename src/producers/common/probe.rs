@@ -107,16 +107,7 @@ fn scenario_runs(
         Ok(result)
     };
     let first = run()?;
-    let launches = if group
-        .scenarios
-        .iter()
-        .any(|scenario| near_budget(manifest, bin, scenario, &first.events))
-    {
-        3
-    } else {
-        1
-    }
-    .max(minimum);
+    let launches = launches_wanted(manifest, bin, group, &first.events, minimum);
     let runs = std::iter::once(Ok(first)).chain((1..launches).map(|_| run()));
     Ok(merge_runs(runs.enumerate().map(|(launch, result)| {
         result.map(|mut result| {
@@ -129,6 +120,26 @@ fn scenario_runs(
             result
         })
     })))
+}
+
+/// How many launches a group gets: one under the fast protocol (which
+/// explicitly does not meet the manifest's minimum, and says so per case);
+/// else three near a budget, and never fewer than the minimum.
+fn launches_wanted(
+    manifest: &Value,
+    bin: &str,
+    group: &groups::Group<'_>,
+    events: &[Value],
+    minimum: usize,
+) -> usize {
+    if crate::fast::protocol() {
+        return 1;
+    }
+    let near = group
+        .scenarios
+        .iter()
+        .any(|scenario| near_budget(manifest, bin, scenario, events));
+    if near { 3 } else { 1 }.max(minimum)
 }
 
 fn validate_group_output(result: &mut ProbeEvents, group: &groups::Group<'_>) {
@@ -283,6 +294,7 @@ fn bounded_output(
         .current_dir(root)
         .stdout(Stdio::from(std::fs::File::create(&stdout_path)?))
         .stderr(Stdio::from(std::fs::File::create(&stderr_path)?));
+    fast_workflow(&mut command, executable);
     let started = (Instant::now(), stamp as f64 / 1e9);
     let (exit, decision) = watched(&mut command, &stdout_path, watch)?;
     crate::launch_log::push(crate::launch_log::LaunchRecord {
@@ -304,6 +316,21 @@ fn bounded_output(
         exit.timed_out,
         decision.filter(|_| exit.stopped),
     ))
+}
+
+/// Under the fast protocol the search workflow probe takes one trial per
+/// endpoint (set on that child only), at the full fixture sizes: any
+/// inherited workload cap is cleared.
+fn fast_workflow(command: &mut Command, executable: &Path) {
+    let workflow = executable.file_stem().is_some_and(|stem| {
+        stem.to_string_lossy()
+            .starts_with("search_workflow_metrics")
+    });
+    if crate::fast::protocol() && workflow {
+        command
+            .env("SCRATCHPAD_WORKFLOW_REPETITIONS", "1")
+            .env_remove("SCRATCHPAD_WORKFLOW_MAX_TARGETS");
+    }
 }
 
 /// Runs `command` to its end, its time limit (`SPLENS_PROBE_TIMEOUT_SECS`,
@@ -602,5 +629,41 @@ mod tests {
         assert!(failure.contains("original failure"));
         assert!(failure.contains("missing"));
         assert!(failure.contains("unexpected rows: true"));
+    }
+}
+
+#[cfg(test)]
+mod fast_tests {
+    use serde_json::json;
+
+    #[test]
+    fn the_fast_protocol_launches_once_and_the_normal_one_is_unchanged() {
+        let manifest = json!({"resource_budgets": {"a": {"max": 100, "metric": "/elapsed_ns"}}});
+        let group = super::groups::Group {
+            id: None,
+            scenarios: vec!["a"],
+        };
+        let near = vec![json!({"scenario": "a", "elapsed_ns": 95})];
+        let far = vec![json!({"scenario": "a", "elapsed_ns": 10})];
+        // Normal: three near a budget, the manifest's minimum otherwise.
+        assert_eq!(
+            super::launches_wanted(&manifest, "resource_probe", &group, &near, 1),
+            3
+        );
+        assert_eq!(
+            super::launches_wanted(&manifest, "resource_probe", &group, &far, 1),
+            1
+        );
+        assert_eq!(
+            super::launches_wanted(&manifest, "resource_probe", &group, &far, 4),
+            4
+        );
+        // Fast: one process, whatever the budget or minimum says.
+        crate::fast::with_protocol(|| {
+            assert_eq!(
+                super::launches_wanted(&manifest, "resource_probe", &group, &near, 4),
+                1
+            );
+        });
     }
 }

@@ -1,0 +1,3 @@
+{"fixture_kind": "non_repeating", "fixture_revision": 2, "production_path": true, "text_backing": "store",
+ "code_path": "search_target_ranges/production_worker_policy", "search_fixture_revision": 3,
+ "expected_matches": 1, "completion_endpoint": "all_ranges_returned"}

@@ -26,11 +26,14 @@ pub(in crate::producers) fn run_benchmarks(
     let active = crate::selection::active::current();
     let selected = active.as_ref().map(|active| active.suites(suites));
     let suites = selected.as_deref().unwrap_or(suites);
+    // The fast protocol asks for short windows; a group that sets its own
+    // keeps them (Criterion prefers the group's), which the screen records.
+    let windows = crate::fast::criterion_arguments();
     let filter = |suite: &str| {
-        active
-            .as_ref()
-            .and_then(|active| active.filter(suite))
-            .into_iter()
+        windows
+            .iter()
+            .cloned()
+            .chain(active.as_ref().and_then(|active| active.filter(suite)))
             .collect()
     };
     let started = provenance::timestamp();
@@ -41,7 +44,12 @@ pub(in crate::producers) fn run_benchmarks(
     }
     execute::run_suites(project_root, suites, &filter, label)
         .and_then(|()| {
-            let repeats = repeat::repeat_borderline(project_root, suites, started)?;
+            // A fast screen repeats what is unexpected itself, never near a budget.
+            let repeats = if crate::fast::protocol() {
+                Vec::new()
+            } else {
+                repeat::repeat_borderline(project_root, suites, started)?
+            };
             let context = provenance::context(project_root);
             record_suite_run(project_root, suites, started, context, &repeats)
         })

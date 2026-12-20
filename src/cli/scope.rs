@@ -63,6 +63,8 @@ pub(super) struct Place {
     pub(super) selected: Option<Selected>,
     pub(super) project: Option<Project>,
     pub(super) request: SelectionRequest,
+    /// The fast run whose full check this run is.
+    pub(super) parent_run_id: Option<String>,
 }
 
 /// Resolves the run's selection before anything is built: usage errors
@@ -111,6 +113,7 @@ pub(super) fn prepare(
         selected,
         project,
         request,
+        parent_run_id: None,
     })
 }
 
@@ -194,6 +197,7 @@ impl Place {
                 .selected
                 .as_ref()
                 .map(|selected| selected.resolution.dispositions.clone()),
+            parent_run_id: self.parent_run_id.clone(),
         }
     }
 

@@ -96,6 +96,9 @@ pub(crate) struct AbArgs {
     /// Print the comparison as JSON (schema `ab_comparison`).
     #[arg(long)]
     pub(crate) json: bool,
+    /// The fast run whose full check this run is (set by the lens).
+    #[arg(skip)]
+    pub(crate) parent_run_id: Option<String>,
 }
 
 impl AbArgs {

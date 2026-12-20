@@ -164,6 +164,9 @@ pub(crate) struct Run<'a> {
     pub(crate) kind: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) plan_digest: Option<&'a str>,
+    /// The run that started this one (a fast screen's full check).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) parent_run_id: Option<&'a str>,
 }
 
 #[derive(Serialize)]

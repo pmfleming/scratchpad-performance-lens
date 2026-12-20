@@ -171,6 +171,31 @@ none works as before.
   absent. Unlike the marks above, it is part of a case's definition (it changes
   what a run measures).
 
+## Fast screens
+
+Day to day, when everything is probably fine:
+
+```console
+splens plan promises --fast            # what it would run, each case's reference and band, minutes, error rates
+splens measure promises --fast         # every case once; only the unexpected again; then a focused full check
+splens measure promises --fast --screen-only   # the same, printing the full check instead of running it
+splens pin --run RUN                   # make a clean normal run's first observations the references
+```
+
+A fast screen measures every selected case once (one process per scenario or
+fixture group, Criterion at 1 s + 2 s, one workflow trial), compares each
+coordinate with a frozen reference on this machine (1.15 either way for
+Criterion, 1.20 for probes), repeats only what is outside its band, in another
+budget category, missing or newly failing (two agreeing observations decide, a
+third breaks a tie), and sends what stays changed or unresolved to a normal
+partial run of just those cases. Its first and last lines say `FAST SCREEN`;
+it writes only `runs/<run-id>/` (`fast-screen.json`, `fast-screen.md`) and is
+never promise evidence. Exit 0 nothing new and adverse; 1 a confirmed
+worsening or new failure; 3 unresolved or not usable; 4 with `--require-full`.
+It will miss small changes: at 1.15 a +5% change is almost always missed and
++10% usually is; use a full run (or instruction counts) when a few percent
+matter. See [Fast screens](docs/measurement-integrity.md#fast-screens).
+
 ## Development frame cases
 
 The editor frame suites (`editor_frames`, `frame_budget`) can be measured as

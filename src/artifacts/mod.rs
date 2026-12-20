@@ -1,5 +1,6 @@
 pub mod ab_comparison;
 pub mod capacity_report;
+pub mod fast_screen;
 pub mod frame_cases;
 pub mod measure_run;
 pub mod partial_outcomes;
@@ -71,6 +72,12 @@ pub(crate) fn export_schemas(output: &Path) -> Result<()> {
             ab_comparison::SCHEMA_FILE,
             "runs/<run-id>/ab_comparison.json (splens ab)",
             schema::<ab_comparison::AbComparisonArtifact>(),
+        ),
+        (
+            fast_screen::SCHEMA_ID,
+            fast_screen::SCHEMA_FILE,
+            "runs/<run-id>/fast-screen.json (--fast)",
+            schema::<fast_screen::FastScreen>(),
         ),
         (
             selection_plan::SCHEMA_ID,

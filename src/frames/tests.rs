@@ -89,6 +89,7 @@ fn child() {
         },
         require_full: order["require_full"].as_bool().unwrap(),
         json: false,
+        parent_run_id: None,
     };
     let result = if order["command"] == "plan" {
         plan(&args)
