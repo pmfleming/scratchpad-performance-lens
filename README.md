@@ -258,6 +258,14 @@ misses instead of remaining passive diagnostics.
 
 See [Measurement integrity and migration](docs/measurement-integrity.md) for the
 full contracts, validation rules, and remaining measurement boundaries.
+
+## Run store
+
+Results are also kept in a Turso database, one per machine
+(`$XDG_STATE_HOME/splens/perf.db`, or `--database PATH`, or `database = "path"`
+in the config file). `splens db path | init | info | check | runs` inspect it.
+See [Run store](docs/run-store.md) for its schema, the rules that keep history
+intact, and what Turso 0.8.3 supports.
 The [end-to-end Scratchpad investigation](docs/scratchpad-performance-investigation.md)
 records actual full runs, measured improvements, discovered probe failures, and
 remaining budget violations.

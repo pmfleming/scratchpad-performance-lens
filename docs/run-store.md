@@ -1,0 +1,122 @@
+# Run store
+
+`splens` keeps its results in a Turso database as well as in the JSON files
+it has always written. The JSON files stay the source of truth for every
+verdict until the readers move to the store; nothing reads the store to pass
+or fail a promise yet.
+
+## Decisions
+
+- **Its own file, one per machine**, at `$XDG_STATE_HOME/splens/perf.db`
+  (normally `~/.local/state/splens/perf.db`), outside `target/` so
+  `cargo clean` cannot remove it. `database = "path"` in the config file
+  (relative to `project_root`, like `output_dir`) or `--database PATH`
+  names another. It is never the quality lens's `lens.db`, which that lens
+  deletes and recreates on any schema change.
+- **Projects are keyed as the quality lens keys them**: the repository's
+  first root commit plus the project's directory in it (the canonical path
+  outside Git), with the same hash, so worktrees and clones share history
+  and a project has the same key in both lenses' stores.
+- **History is evidence: never recreated, never dropped.** The schema is a
+  list of steps in `src/store/schema/`. Each applied step is recorded in
+  `store_schema` with its SHA-256. On open:
+  - steps the file lacks are applied in place, provided each only adds (a
+    table, an index, a view, a trigger, a nullable column);
+  - a step whose recorded checksum differs from the lens's is refused: that
+    needs a migration, which does not exist yet;
+  - a file a newer lens extended is opened for reading only (`db info`,
+    `db check`, `db runs`), and writing it is refused;
+  - a database that is not a splens store (another `application_id`, or
+    tables without one) is refused and left as it is.
+- **Rows of a finished run never change.** Only a `running` run's status,
+  end time, error and its items' state change. Triggers refuse any other
+  update, any delete, and any insert into a finished run; content rows
+  (projects, sources, environments, executables, case definitions,
+  inventories, bytes, imports) are insert-only. When a run finishes it gets
+  a seal, a SHA-256 over every row it owns (NULL columns left out, so a
+  nullable column added later keeps old seals valid); `splens db check`
+  recomputes it.
+- **Opened as the quality lens opens its run history**: `turso = "=0.8.3"`
+  with every Turso crate locked at 0.8.3 (the version the quality lens,
+  Scratchpad and TursoBench share), multiprocess WAL on Unix, foreign keys
+  on per connection, a 10 s busy wait, opens retried for 10 s, its own
+  `application_id` (`0x53504c53`, "SPLS").
+- **Abandoned runs.** Every writable open marks this host's `running` runs
+  `abandoned` when their process is gone, when the process id now belongs to
+  a process that started at another time (`/proc/<pid>/stat` start time), or
+  when the machine restarted since (`/proc/sys/kernel/random/boot_id`). A run
+  whose state cannot be told (no `/proc`) stays `running`. An abandoned run
+  is sealed with what it wrote.
+
+## Commands
+
+All take `--database PATH` and `--config FILE`.
+
+| Command | Does |
+|---|---|
+| `splens db path` | prints the store's path |
+| `splens db init` | creates the store, or adds the schema steps it lacks |
+| `splens db info` | schema steps with checksums, runs by status, row counts |
+| `splens db check` | verifies that every object of the applied steps exists, every finished run's seal, and every stored blob's hash; exits nonzero otherwise |
+| `splens db runs [--limit N]` | lists runs, newest first |
+
+`info`, `check` and `runs` never create a store and never change a schema.
+
+## Tables
+
+| Table | Key | Holds | Changes |
+|---|---|---|---|
+| `store_schema` | version | applied steps: checksum, when, by which lens | never |
+| `project` | `project_id` | root commit, relative root, name, first path seen | never |
+| `blob` | SHA-256 | raw bytes of artifacts, sidecars, run records, stderr, imported files | never |
+| `environment` | `env_id` = SHA-256 of its identity | host, OS, CPU, toolchain, and the stable measurement identity (governors, power identity, filesystems) as JSON | never |
+| `source` | `source_id` = SHA-256 of project, revision, fingerprint, dirty state | revision, source fingerprint, dirty flag and state | never |
+| `executable` | SHA-256 of the bytes | length, target, kind (`probe`, `bench`) | never |
+| `case_def` | SHA-256 of the definition | case id, kind, tool, suite, group, parameter, budget, metric, unit, contract, policy, the definition as canonical JSON | never |
+| `inventory` | SHA-256 of its rows | where it came from (read at run start, or reconstructed at import), manifest and metadata hashes, registry (lens build) | never |
+| `inventory_case`, `inventory_promise` | inventory and case; inventory, promise, case, role | every case of the inventory with its definition; which cases each promise rests on, in which role | never |
+| `import_batch`, `import_file` | SHA-256 of what was read; batch and path | an import: directory, purpose, revision, note, account; every file read and what became of it | never |
+| `run` | `run_id` | project, source, environment, inventory, lens version and build, command and arguments as typed, selection, purpose, provenance, parent, import, host, pid, boot id, process start, times, status, error, source check, store time, seal | status, end, error, source check, store time and seal, while `running` |
+| `run_item` | run, case | every case of the inventory: definition, disposition (`selected`, `not_selected`) and why, producer, state | state, while `running` |
+| `producer_run` | run, ordinal | each producer as `measure_run.json` records it | while `running` |
+| `run_phase` | run, ordinal | every span of the run record, flattened with its parent's ordinal | while `running` |
+| `condition` | run, scope, subject, boundary | machine conditions, hash control and quality before and after a producer (and, later, a launch) | while `running` |
+| `executable_build` | run, SHA-256 | which executables a run built from which source, and where | while `running` |
+| `launch` | run, ordinal | one probe or bench launch: executable, arguments, group, start, duration, exit code, timed out, archived output's path, hash and length, stderr | while `running` |
+| `event` | run, launch, ordinal | the archived output, one line per row, verbatim | while `running` |
+| `case_result` | run, artifact, case | measurement status, budget status, sample count | while `running` |
+| `summary` | run, artifact, case, metric | every number the artifact reports for the case (means, medians, deviations, interval bounds, quantiles, budget probe, peaks) | while `running` |
+| `sample` | run, artifact, case, ordinal | probe repetitions and Criterion batches; never single frame times | while `running` |
+| `gate_outcome` | run, kind, gate | the review's verdict per gate | while `running` |
+| `promise_outcome` | run, promise | the review's health, coverage, misses, ceilings, scale checks, gaps | while `running` |
+| `artifact` | run, name | every file the run wrote or the import read: role, blob, schema id and version | while `running` |
+| `baseline` | `baseline_id` | an accepted baseline pointing at a run; at most one current per project and name | `superseded_by`, once |
+| `comparison`, `comparison_item` | id; id, case, metric | a comparison of two runs and its per-case results | never |
+
+Views: `run_overview` (one line per run), `phase_time` (exclusive seconds
+per span kind and run), `promise_history` (each promise's outcome over runs).
+
+## What Turso 0.8.3 supports (tests/turso_spike.rs)
+
+| Question | Result |
+|---|---|
+| STRICT tables, CHECK constraints | work; an integer is converted to TEXT in a TEXT column as SQLite does |
+| Foreign keys | enforced once `PRAGMA foreign_keys = ON` on the connection |
+| Triggers with `RAISE(ABORT)` and a `WHEN` subquery | work (always on in 0.8.3); a refused statement inside a transaction leaves the transaction usable |
+| Unique and partial unique indexes, `ON CONFLICT DO NOTHING` | work |
+| `ALTER TABLE … ADD COLUMN` of a nullable column | works; `NOT NULL` without a default is refused |
+| A 6 MB blob | stored and read back byte for byte |
+| `Builder::read_only` | refuses writes; the store does not use it (see Limits) |
+| A second process while one holds a write transaction | reads committed rows only, without blocking; its write is refused after its busy wait |
+| `application_id`, `user_version` | round trip |
+| `turso = "=0.8.3"` | let Cargo resolve `turso_core` 0.8.4; every Turso crate is now locked at 0.8.3 and a test checks the lock file |
+
+## Limits
+
+- A read-only TursoBench session opened while no splens process has the file
+  open reserves it and blocks writers (`tursobench/docs/shared-access.md`).
+  Open the store read-write in TursoBench, or after `splens` has it open.
+  `splens` itself reads through read-write connections with
+  `PRAGMA query_only`, never through a read-only open, for the same reason.
+- A busy store names the processes that have it open, from `/proc`; this is
+  best effort and never decides anything.

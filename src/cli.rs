@@ -173,6 +173,8 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     Measure(MeasureArgs),
+    /// The run store: where every measure run and imported result directory is kept.
+    Db(crate::store::cli::DbArgs),
     /// Run a command under the machine lock: exclusive (timing) unless --shared
     /// (builds and tests). The command sees SPLENS_MACHINE_LOCK and does not
     /// take the lock again.
@@ -298,6 +300,7 @@ pub fn run_cli() -> Result<()> {
             std::process::exit(code)
         }
         Command::Measure(args) => measure(args),
+        Command::Db(args) => crate::store::cli::run(args),
         Command::Catalog(args) => catalog(args),
         Command::Telemetry(args) => telemetry(args),
         Command::Schema(args) => schema(args),

@@ -502,6 +502,7 @@ mod tests {
             project_name: "fixture".into(),
             project_root: root.path().into(),
             output_dir: root.path().join("analysis"),
+            database: None,
         };
         std::fs::create_dir(&config.output_dir)?;
         let context = provenance::context(root.path());

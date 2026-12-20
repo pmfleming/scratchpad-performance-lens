@@ -7,6 +7,9 @@ pub struct LensConfig {
     pub project_name: String,
     pub project_root: PathBuf,
     pub output_dir: PathBuf,
+    /// The run store, when the config names one (`database = "path"`,
+    /// relative to the project root like `output_dir`).
+    pub database: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -14,6 +17,7 @@ struct RawConfig {
     project_name: Option<String>,
     project_root: Option<PathBuf>,
     output_dir: Option<PathBuf>,
+    database: Option<PathBuf>,
 }
 
 impl LensConfig {
@@ -27,6 +31,7 @@ impl LensConfig {
             project_name: "fixture".into(),
             project_root: root.into(),
             output_dir,
+            database: None,
         }
     }
 
@@ -52,6 +57,13 @@ impl LensConfig {
         } else {
             project_root.join(output_dir)
         };
+        let database = raw.database.map(|path| {
+            if path.is_absolute() {
+                path
+            } else {
+                project_root.join(path).components().collect()
+            }
+        });
 
         Ok(Self {
             project_name: raw.project_name.unwrap_or_else(|| {
@@ -63,6 +75,7 @@ impl LensConfig {
             }),
             project_root,
             output_dir,
+            database,
         })
     }
 }

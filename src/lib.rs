@@ -11,6 +11,7 @@ mod provenance;
 mod scoped;
 mod session_tools;
 mod shared;
+mod store;
 
 pub use cli::run_cli;
 

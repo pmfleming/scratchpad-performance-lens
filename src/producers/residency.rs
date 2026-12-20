@@ -236,6 +236,7 @@ mod tests {
             project_name: "fixture".into(),
             project_root: root.path().into(),
             output_dir: root.path().join("target/analysis"),
+            database: None,
         };
         std::fs::create_dir_all(&config.output_dir)?;
         let context = crate::provenance::context(root.path());

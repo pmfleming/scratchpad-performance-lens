@@ -312,3 +312,41 @@ fn measure_under_a_shared_lock_refuses_to_time_and_records_why() {
     assert_eq!(run["machine_lock"]["inherited"], "shared");
     assert_eq!(run["producers"][0]["status"], "pending");
 }
+
+#[test]
+fn db_commands_create_describe_check_and_list_a_store_of_their_own() {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("state/perf.db");
+    let database = database.to_str().unwrap();
+    let bin = env!("CARGO_BIN_EXE_splens");
+    let missing = run(bin, root.path(), &["db", "info", "--database", database]);
+    assert!(!missing.status.success(), "info never creates a store");
+    assert!(!std::path::Path::new(database).exists());
+    let text = |args: &[&str]| {
+        let output = run(bin, root.path(), args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    assert_eq!(
+        text(&["db", "path", "--database", database]).trim(),
+        database
+    );
+    assert!(text(&["db", "init", "--database", database]).contains("schema step 1"));
+    assert!(text(&["db", "info", "--database", database]).contains("schema step 1:"));
+    assert!(text(&["db", "check", "--database", database]).contains("is intact"));
+    assert!(text(&["db", "runs", "--database", database]).starts_with("run_id\t"));
+    // A config file's `database` names the store too, relative to the project.
+    std::fs::write(
+        root.path().join("splens.toml"),
+        "project_root = \".\"\ndatabase = \"state/perf.db\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        text(&["db", "path", "--config", "splens.toml"]).trim(),
+        std::fs::canonicalize(database).unwrap().to_str().unwrap()
+    );
+}

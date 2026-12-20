@@ -272,6 +272,7 @@ mod tests {
             project_name: "test".into(),
             project_root: dir.path().into(),
             output_dir: dir.path().into(),
+            database: None,
         };
         let path = dir.path().join("test.json");
         std::fs::write(&path, "[]").unwrap();
