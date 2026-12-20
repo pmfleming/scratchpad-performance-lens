@@ -157,7 +157,9 @@ with its reason, and writes them to the run store before anything is built
   ways); a control that measured nothing counts as drifted. A drifted control
   means the machine differs or the change reaches further than the selection
   claims: the run's comparisons are unusable (status 3). A control without a
-  reference is reported `unchecked` and decides nothing.
+  reference is reported `unchecked` and decides nothing, as is a probe
+  measurement declared a control (frame and workflow artifacts keep no
+  repetitions to compare: declare Criterion or probe-scenario controls).
 - **Exit status of a partial run:**
 
   | Status | Meaning |

@@ -43,6 +43,12 @@ fn one(store: &Store, run_id: &str, case: &str) -> Result<ControlCheck> {
         status: status.into(),
         detail,
     };
+    if case.starts_with("probe_measurements/") {
+        return Ok(check(
+            "unchecked",
+            "a probe measurement keeps no repetitions to compare; declare Criterion or probe-scenario controls".into(),
+        ));
+    }
     let current = observations(store, run_id, case)?;
     if current.is_empty() {
         return Ok(check("drifted", "the control measured nothing".into()));
