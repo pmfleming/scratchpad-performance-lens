@@ -1,4 +1,5 @@
 mod groups;
+use crate::artifacts::measure_run::{PhaseKind, PhaseOutcome};
 use crate::shared;
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
@@ -15,7 +16,9 @@ pub(in crate::producers) fn probe_path(bin: &str) -> PathBuf {
 
 pub(in crate::producers) fn run_probe_object(project_root: &Path, bin: &str) -> Result<Value> {
     let executable = build_probe(project_root, bin)?;
-    let (output, timed_out) = bounded_output(project_root, &executable, &[])?;
+    let span = crate::phases::start(PhaseKind::ProbeLaunch, bin);
+    let (output, timed_out) = bounded_output(project_root, &executable, &[], &span)?;
+    drop(span);
     anyhow::ensure!(!timed_out, "probe timed out");
     if !output.status.success() {
         bail!("{}", output_text(&output));
@@ -89,7 +92,7 @@ fn scenario_runs(
     let label = group.scenarios.join(", ");
     let run = || {
         let before = crate::environment::control();
-        let mut result = run_events(root, executable, &args, &label)?;
+        let mut result = run_events(root, executable, &args, &label, group.id)?;
         let after = crate::environment::control();
         let mut quality = crate::environment::quality(&before, &after);
         quality["scope"] = serde_json::json!("independent_probe_launch_including_setup");
@@ -254,6 +257,7 @@ fn bounded_output(
     root: &Path,
     executable: &Path,
     args: &[&str],
+    span: &crate::phases::Span,
 ) -> Result<(std::process::Output, bool)> {
     // File-backed capture avoids pipe deadlocks and retains output after a kill.
     let archive = shared::cargo_target_directory(root).join("splens-probes");
@@ -268,6 +272,7 @@ fn bounded_output(
     );
     let stdout_path = archive.join(format!("{name}.ndjson"));
     let stderr_path = archive.join(format!("{name}.stderr"));
+    span.log(stdout_path.to_string_lossy());
     let mut command = Command::new(executable);
     command
         .args(args)
@@ -282,6 +287,11 @@ fn bounded_output(
             .unwrap_or(180),
     );
     let exit = crate::process::run(&mut command, timeout)?;
+    span.outcome(match (exit.timed_out, exit.status.success()) {
+        (true, _) => PhaseOutcome::TimedOut,
+        (false, true) => PhaseOutcome::Ok,
+        (false, false) => PhaseOutcome::Failed,
+    });
     Ok((
         std::process::Output {
             status: exit.status,
@@ -292,10 +302,30 @@ fn bounded_output(
     ))
 }
 
-fn run_events(root: &Path, executable: &Path, args: &[&str], label: &str) -> Result<ProbeEvents> {
+/// One probe launch of fixture group `group`, timed as its own span.
+fn launch(
+    root: &Path,
+    executable: &Path,
+    args: &[&str],
+    label: &str,
+    group: Option<&str>,
+) -> Result<(std::process::Output, bool)> {
+    let span = crate::phases::start(PhaseKind::ProbeLaunch, label);
+    if let Some(group) = group {
+        span.group(group);
+    }
+    bounded_output(root, executable, args, &span).with_context(|| label.to_owned())
+}
+
+fn run_events(
+    root: &Path,
+    executable: &Path,
+    args: &[&str],
+    label: &str,
+    group: Option<&str>,
+) -> Result<ProbeEvents> {
     let start = Instant::now();
-    let (output, timed_out) =
-        bounded_output(root, executable, args).with_context(|| label.to_owned())?;
+    let (output, timed_out) = launch(root, executable, args, label, group)?;
     let mut result = parse_partial(&output.stdout);
     if timed_out || !output.status.success() {
         let reason = if timed_out {
@@ -357,6 +387,10 @@ fn parse_partial(bytes: &[u8]) -> (Vec<Value>, Option<Value>, Vec<String>) {
 }
 
 pub(in crate::producers) fn build_probe(root: &Path, bin: &str) -> Result<PathBuf> {
+    let span = crate::phases::start(
+        PhaseKind::Build,
+        format!("cargo build --release --bin {bin}"),
+    );
     let output = shared::run_command(
         root,
         &[
@@ -369,6 +403,7 @@ pub(in crate::producers) fn build_probe(root: &Path, bin: &str) -> Result<PathBu
             "--message-format=json-render-diagnostics",
         ],
     )?;
+    crate::phases::record_build(&span, &output.stdout, output.status.success());
     if !output.status.success() {
         bail!("{}", output_text(&output));
     }

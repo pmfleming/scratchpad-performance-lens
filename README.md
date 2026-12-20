@@ -384,6 +384,17 @@ fixture setup, probes, and reporting; they are diagnostics for improving the
 lens, not application latency or promise evidence. A completed execution still
 does not imply that performance budgets passed.
 
+Below the producers, `measure_run.json` (schema `measure_run`, version 2)
+records monotonic spans of the lens's own work: each Cargo build with Cargo's
+`fresh` flag per project target, each bench executable run and near-budget
+repeat, each probe launch with its fixture group and archived log, the hash
+controls and condition readings, source hashing, analysis, artifact and
+provenance writes, and `cargo metadata` calls. Spans nest: `elapsed_seconds`
+includes children, `exclusive_seconds` does not. `phase_totals` sums exclusive
+seconds per kind; with each producer's `unattributed_seconds` (its in-process
+analysis and bookkeeping) and the run's own `unattributed_seconds` it adds up to
+the run's `elapsed_seconds`.
+
 ```console
 cargo run --bin splens -- measure search --skip-bench --config examples/scratchpad.toml
 ```

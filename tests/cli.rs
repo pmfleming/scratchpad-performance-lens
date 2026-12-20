@@ -117,6 +117,15 @@ fn schema_export_writes_typed_artifact_contracts() -> anyhow::Result<()> {
             vec!["first_failure_workload", "workload_value"],
         ),
         (
+            "measure_run",
+            vec![
+                "phase_totals",
+                "exclusive_seconds",
+                "unattributed_seconds",
+                "fresh",
+            ],
+        ),
+        (
             "residency_trial",
             vec!["metric_ns", "result_digest", "memory_profile_bytes"],
         ),

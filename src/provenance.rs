@@ -1,4 +1,5 @@
 //! Content-bound provenance. A successful process alone is not fresh evidence.
+use crate::artifacts::measure_run::PhaseKind;
 use crate::{config::LensConfig, shared};
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -91,6 +92,7 @@ pub fn context(root: &Path) -> Value {
 
 /// Bypass the per-run snapshot when checking for edits during a diagnostic run.
 pub(crate) fn compute_context(root: &Path) -> Value {
+    let _span = crate::phases::start(PhaseKind::ContextHash, "source and measurement identity");
     let files = Command::new("git")
         .args(["ls-files", "-c", "-o", "--exclude-standard", "-z"])
         .current_dir(root)
@@ -153,6 +155,7 @@ pub fn record(
     success: bool,
 ) -> Result<()> {
     let path = config.output_dir.join(file);
+    let _span = crate::phases::start(PhaseKind::Provenance, format!("sidecar {file}"));
     let bytes = std::fs::read(&path)?;
     let artifact: Value = serde_json::from_slice(&bytes)?;
     // Budget failures are valid measurements. A structurally partial probe also

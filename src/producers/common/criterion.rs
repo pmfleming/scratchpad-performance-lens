@@ -1,4 +1,5 @@
 use super::stats::over_threshold;
+use crate::artifacts::measure_run::PhaseKind;
 use crate::{provenance, shared};
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
@@ -25,36 +26,70 @@ pub(in crate::producers) fn run_benchmarks(
     for suite in &suites {
         let _ = std::fs::remove_file(directory.join(format!("splens-{suite}.json")));
     }
-    shared::run_progress_command(project_root, cargo_args, label)
-        .and_then(|()| {
-            repeat_borderline(project_root, &suites, started)?;
-            record_run(
-                project_root,
-                &suites,
-                started,
-                provenance::context(project_root),
-            )
-        })
-        .err()
-        .map(|error| error.to_string())
+    crate::phases::timed_result(PhaseKind::CargoBench, cargo_args.join(" "), || {
+        shared::run_progress_command(project_root, cargo_args, label)
+    })
+    .and_then(|()| {
+        repeat_borderline(project_root, &suites, started)?;
+        record_run(
+            project_root,
+            &suites,
+            started,
+            provenance::context(project_root),
+        )
+    })
+    .err()
+    .map(|error| error.to_string())
+}
+
+/// A fresh Criterion case whose mean lies within 10% of its budget.
+struct NearBudget {
+    suite: String,
+    name: String,
+    estimates: Value,
 }
 
 fn repeat_borderline(root: &Path, suites: &[&str], started: f64) -> Result<()> {
+    let directory = criterion_dir(root);
+    for case in near_budget_cases(root, suites, started)? {
+        let archive = directory.join(format!(
+            "splens-near-budget-{:.9}-{}.json",
+            started,
+            crate::provenance::fingerprint(case.name.as_bytes())
+        ));
+        std::fs::write(
+            &archive,
+            serde_json::to_vec_pretty(&json!({"name":case.name,"first_estimates":case.estimates}))?,
+        )?;
+        crate::phases::timed_result(PhaseKind::NearBudgetRepeat, case.name.as_str(), || {
+            shared::run_progress_command(
+                root,
+                &[
+                    "cargo",
+                    "bench",
+                    "--bench",
+                    &case.suite,
+                    "--",
+                    &case.name,
+                    "--sample-size",
+                    "50",
+                ],
+                "Repeating borderline benchmark with 50 samples",
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn near_budget_cases(root: &Path, suites: &[&str], started: f64) -> Result<Vec<NearBudget>> {
     let metadata = shared::load_benchmark_metadata(root);
     let manifest: Value = std::fs::read(root.join("benches/measurement_manifest.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let directory = criterion_dir(root);
-    for path in shared::criterion_estimate_paths(&directory) {
-        let modified = path
-            .metadata()?
-            .modified()?
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs_f64();
-        if modified < started {
-            continue;
-        }
+    let mut cases = Vec::new();
+    for path in fresh_estimate_paths(&directory, started)? {
         let Some(name) = shared::benchmark_name_from_estimate_path(&directory, &path) else {
             continue;
         };
@@ -69,40 +104,34 @@ fn repeat_borderline(root: &Path, suites: &[&str], started: f64) -> Result<()> {
         let near = estimates["mean"]["point_estimate"]
             .as_f64()
             .is_some_and(|ns| (0.9..=1.1).contains(&(ns / 1e6 / limit)));
-        if !near {
-            continue;
-        }
-        let Some(suite) = suites
+        let suite = suites
             .iter()
-            .find(|suite| manifest["suites"][**suite][shared::benchmark_key(&name)].is_array())
-        else {
-            continue;
-        };
-        let archive = directory.join(format!(
-            "splens-near-budget-{:.9}-{}.json",
-            started,
-            crate::provenance::fingerprint(name.as_bytes())
-        ));
-        std::fs::write(
-            &archive,
-            serde_json::to_vec_pretty(&json!({"name":name,"first_estimates":estimates}))?,
-        )?;
-        shared::run_progress_command(
-            root,
-            &[
-                "cargo",
-                "bench",
-                "--bench",
-                suite,
-                "--",
-                &name,
-                "--sample-size",
-                "50",
-            ],
-            "Repeating borderline benchmark with 50 samples",
-        )?;
+            .find(|suite| manifest["suites"][**suite][shared::benchmark_key(&name)].is_array());
+        if let Some(suite) = suite.filter(|_| near) {
+            cases.push(NearBudget {
+                suite: (*suite).to_owned(),
+                name,
+                estimates,
+            });
+        }
     }
-    Ok(())
+    Ok(cases)
+}
+
+/// Estimate files Criterion wrote at or after `started`.
+fn fresh_estimate_paths(directory: &Path, started: f64) -> Result<Vec<PathBuf>> {
+    let mut fresh = Vec::new();
+    for path in shared::criterion_estimate_paths(directory) {
+        let modified = path
+            .metadata()?
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs_f64();
+        if modified >= started {
+            fresh.push(path);
+        }
+    }
+    Ok(fresh)
 }
 
 fn criterion_dir(project_root: &Path) -> PathBuf {
@@ -115,6 +144,7 @@ pub(in crate::producers) fn collect_benchmarks(
     include: impl Fn(&Value) -> bool,
     build: fn(&str, &str, &Value, &Value) -> Value,
 ) -> (Vec<Value>, Vec<String>) {
+    let _span = crate::phases::start(PhaseKind::Analysis, suites.join(", "));
     let metadata = shared::load_benchmark_metadata(root);
     let directory = criterion_dir(root);
     let manifests = load_manifests(&directory, suites, &provenance::context(root));
@@ -283,17 +313,10 @@ fn validate_run(
 }
 
 fn record_run(root: &Path, suites: &[&str], started: f64, context: Value) -> Result<()> {
+    let _span = crate::phases::start(PhaseKind::Provenance, "criterion run manifest");
     let directory = criterion_dir(root);
     let mut entries = serde_json::Map::new();
-    for path in shared::criterion_estimate_paths(&directory) {
-        let modified = path
-            .metadata()?
-            .modified()?
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs_f64();
-        if modified < started {
-            continue;
-        }
+    for path in fresh_estimate_paths(&directory, started)? {
         let name = shared::benchmark_name_from_estimate_path(&directory, &path)
             .context("invalid Criterion path")?;
         let bytes = std::fs::read(&path)?;

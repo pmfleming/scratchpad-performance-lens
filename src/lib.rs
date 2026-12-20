@@ -2,6 +2,7 @@ mod app_package;
 mod artifacts;
 mod cli;
 mod config;
+mod phases;
 mod process;
 mod producers;
 mod provenance;

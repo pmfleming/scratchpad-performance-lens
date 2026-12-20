@@ -1,3 +1,4 @@
+use crate::artifacts::measure_run::PhaseKind;
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -171,6 +172,7 @@ pub fn run_command(project_root: &Path, args: &[&str]) -> Result<std::process::O
 }
 
 pub(crate) fn cargo_target_directory(project_root: &Path) -> PathBuf {
+    let _span = crate::phases::start(PhaseKind::CargoMetadata, "target directory");
     // Cargo resolves workspace roots, environment overrides and .cargo/config.toml.
     run_command(
         project_root,
@@ -302,6 +304,13 @@ pub fn write_visibility(
     label: &str,
     cli_text: String,
 ) -> Result<()> {
+    let _span = crate::phases::start(
+        PhaseKind::ArtifactWrite,
+        output_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy(),
+    );
     if let Some(parent) = output_path.parent() {
         std::fs::create_dir_all(parent)?;
     }

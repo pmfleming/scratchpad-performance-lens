@@ -1,4 +1,5 @@
 //! Stable measurement identity and separately recorded transient conditions.
+use crate::artifacts::measure_run::PhaseKind;
 use serde_json::{json, Value};
 use std::{path::Path, process::Command, time::Instant};
 
@@ -101,6 +102,7 @@ pub fn identity(root: &Path) -> Value {
 }
 
 pub fn conditions() -> Value {
+    let _span = crate::phases::start(PhaseKind::Conditions, "conditions");
     let temperatures: std::collections::BTreeMap<_, _> = std::fs::read_dir("/sys/class/thermal")
         .into_iter()
         .flatten()
@@ -119,6 +121,7 @@ pub fn conditions() -> Value {
 }
 
 pub fn control() -> Value {
+    let _span = crate::phases::start(PhaseKind::Control, "fixed hash control");
     let bytes: Vec<_> = (0..256 * 1024).map(|i| (i % 251) as u8).collect();
     // Warm the fixed control itself before sampling; operation timings are untouched.
     let warmup = Instant::now();

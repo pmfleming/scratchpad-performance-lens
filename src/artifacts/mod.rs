@@ -1,4 +1,5 @@
 pub mod capacity_report;
+pub mod measure_run;
 pub mod performance_review;
 
 use anyhow::Result;
@@ -33,6 +34,12 @@ pub(crate) fn export_schemas(output: &Path) -> Result<()> {
             serde_json::to_value(schemars::schema_for!(
                 performance_review::PerformanceReviewArtifact
             ))?,
+        ),
+        (
+            measure_run::SCHEMA_ID,
+            measure_run::SCHEMA_FILE,
+            "measure_run.json",
+            serde_json::to_value(schemars::schema_for!(measure_run::MeasureRunArtifact))?,
         ),
         (
             capacity_report::SCHEMA_ID,
