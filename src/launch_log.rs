@@ -19,6 +19,8 @@ pub(crate) struct LaunchRecord {
     /// `None` when the process was ended by a signal.
     pub(crate) exit_code: Option<i32>,
     pub(crate) timed_out: bool,
+    /// Why the lens stopped the launch (`decided_failure`), if it did.
+    pub(crate) stopped: Option<&'static str>,
     pub(crate) output: Option<PathBuf>,
     pub(crate) stderr: Option<PathBuf>,
 }
@@ -71,6 +73,7 @@ pub(crate) fn launched(
         elapsed_seconds: started.0.elapsed().as_secs_f64(),
         exit_code: None,
         timed_out: false,
+        stopped: None,
         output: None,
         stderr: None,
     }

@@ -360,6 +360,7 @@ fn launches_of(
             elapsed_seconds: Some(record.elapsed_seconds),
             exit_code: record.exit_code.map(i64::from),
             timed_out: Some(record.timed_out),
+            stopped: record.stopped.map(str::to_owned),
             output_path: record
                 .output
                 .as_ref()

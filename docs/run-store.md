@@ -217,6 +217,9 @@ per span kind and run), `promise_history` (each promise's outcome over runs).
    columns NULL. Additive only: a store at step 1 gains it on its next
    writable open (`measure`, `db init`, `db import`).
 
+3. Why a launch was stopped (`src/store/schema/v3.sql`): `launch.stopped`
+   (`decided_failure`, guarded by a trigger), NULL for every other launch.
+
 A store that lacks a later additive step is read as it is by the reading
 commands (`db query`, `db runs`, `db info`, `db check`, `db export`) and by
 `splens plan`'s history, which uses step 1's columns only; it is never

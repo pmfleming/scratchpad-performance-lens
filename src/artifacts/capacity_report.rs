@@ -76,6 +76,27 @@ pub struct CapacityScenario {
     pub diagnosis_guidance: Vec<String>,
     pub resource_checklist: Vec<Value>,
     pub samples: Vec<CapacitySample>,
+    /// The lens stopped a launch of this scenario once a finished repetition
+    /// was over its budget by the project's factor: the failure is decided
+    /// and larger workloads were not attempted (never a timeout).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_failure: Option<DecidedFailure>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, PartialEq, Serialize)]
+pub struct DecidedFailure {
+    /// Always `decided_failure`.
+    pub reason: String,
+    pub scenario: String,
+    pub workload_value: Option<u64>,
+    /// JSON pointer of the budget's metric in a repetition.
+    pub metric: String,
+    /// The repetition's value of the metric, and the budget's limit, in its unit.
+    pub value: f64,
+    pub limit: f64,
+    pub factor: f64,
+    /// Always `not_attempted`.
+    pub larger_workloads: String,
 }
 
 impl CapacityScenario {

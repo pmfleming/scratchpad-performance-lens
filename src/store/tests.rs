@@ -106,7 +106,7 @@ fn another_database_is_refused_and_left_as_it_is() -> Result<()> {
 }
 
 const EXTRA: schema::Step = schema::Step {
-    version: 3,
+    version: schema::STEPS.len() as i64 + 1,
     sql: "CREATE TABLE note(note_id TEXT PRIMARY KEY) STRICT; ALTER TABLE run ADD COLUMN remark TEXT;",
 };
 
@@ -119,10 +119,10 @@ fn an_additive_step_is_applied_in_place_and_recorded() -> Result<()> {
         let store = Store::open(&path)?;
         insert_run(&store, "done", "completed", &host)?;
     }
-    let steps = [schema::STEPS[0], schema::STEPS[1], EXTRA];
+    let steps: Vec<_> = schema::STEPS.iter().copied().chain([EXTRA]).collect();
     let extended = Store::open_steps(&path, &steps, true)?;
-    assert_eq!(extended.applied.len(), 3);
-    assert_eq!(extended.applied[2].checksum, EXTRA.checksum());
+    assert_eq!(extended.applied.len(), steps.len());
+    assert_eq!(extended.applied[steps.len() - 1].checksum, EXTRA.checksum());
     assert_eq!(
         extended.integer(
             "SELECT COUNT(*) FROM run WHERE run_id = 'done' AND remark IS NULL",
@@ -139,7 +139,8 @@ fn an_additive_step_is_applied_in_place_and_recorded() -> Result<()> {
 fn a_newer_store_is_read_but_never_written() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("perf.db");
-    Store::open_steps(&path, &[schema::STEPS[0], schema::STEPS[1], EXTRA], true)?;
+    let steps: Vec<_> = schema::STEPS.iter().copied().chain([EXTRA]).collect();
+    Store::open_steps(&path, &steps, true)?;
     let refused = Store::open(&path).err().unwrap().to_string();
     assert!(refused.contains("newer splens"), "{refused}");
     let read = Store::open_existing(&path)?;
@@ -243,13 +244,11 @@ fn steps_that_would_rewrite_history_are_refused_until_a_migration_exists() -> Re
         sql: "CREATE TABLE run(run_id TEXT PRIMARY KEY) STRICT;",
     };
     let dropping = schema::Step {
-        version: 3,
+        version: schema::STEPS.len() as i64 + 1,
         sql: "DROP TABLE comparison_item;",
     };
-    for steps in [
-        vec![changed],
-        vec![schema::STEPS[0], schema::STEPS[1], dropping],
-    ] {
+    let with_dropping: Vec<_> = schema::STEPS.iter().copied().chain([dropping]).collect();
+    for steps in [vec![changed], with_dropping] {
         let refused = Store::open_steps(&path, &steps, true)
             .err()
             .map(|error| error.to_string());
@@ -298,4 +297,52 @@ pub(crate) fn texts(store: &Store, sql: &str) -> Vec<String> {
         .into_iter()
         .map(|row| row.iter().map(check::display).collect::<Vec<_>>().join("|"))
         .collect()
+}
+
+#[test]
+fn a_stopped_launch_is_told_apart_from_a_timeout() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let store = Store::open(&directory.path().join("perf.db"))?;
+    insert_run(&store, "run", "running", &Host::current())?;
+    let launch = |stopped: Option<&str>, timed_out: bool| super::launch::Launch {
+        kind: "probe",
+        executable_path: "capacity_probe".into(),
+        timed_out: Some(timed_out),
+        stopped: stopped.map(str::to_owned),
+        ..Default::default()
+    };
+    super::launch::insert_launch(
+        &store,
+        "run",
+        0,
+        &launch(Some("decided_failure"), false),
+        None,
+        None,
+    )?;
+    super::launch::insert_launch(&store, "run", 1, &launch(None, true), None, None)?;
+    assert!(super::launch::insert_launch(
+        &store,
+        "run",
+        2,
+        &launch(Some("tired"), false),
+        None,
+        None
+    )
+    .is_err());
+    let rows = store.rows(
+        "SELECT ordinal, stopped, timed_out FROM launch WHERE run_id = 'run' ORDER BY ordinal",
+        Vec::new(),
+    )?;
+    assert_eq!(
+        rows,
+        [
+            vec![
+                Value::Integer(0),
+                Value::Text("decided_failure".into()),
+                Value::Integer(0)
+            ],
+            vec![Value::Integer(1), Value::Null, Value::Integer(1)],
+        ]
+    );
+    Ok(())
 }

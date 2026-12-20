@@ -332,6 +332,9 @@ pub(crate) struct LaunchRow<'a> {
     pub(crate) output_ends_with_newline: Option<bool>,
     pub(crate) stderr_path: Option<&'a str>,
     pub(crate) stderr_sha256: Option<String>,
+    /// `decided_failure` for a launch the lens stopped (step 3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) stopped: Option<&'a str>,
 }
 
 #[derive(Serialize)]

@@ -6,9 +6,21 @@ use std::time::{Duration, Instant};
 pub(crate) struct ProcessExit {
     pub status: ExitStatus,
     pub timed_out: bool,
+    /// `stop` asked for the process to end before it did.
+    pub stopped: bool,
 }
 
 pub(crate) fn run(command: &mut Command, timeout: Duration) -> Result<ProcessExit> {
+    run_watched(command, timeout, &mut || false)
+}
+
+/// [`run`], asking `stop` about every 100 ms whether to end the process
+/// (and its process group) now.
+pub(crate) fn run_watched(
+    command: &mut Command,
+    timeout: Duration,
+    stop: &mut dyn FnMut() -> bool,
+) -> Result<ProcessExit> {
     command.stdin(Stdio::null());
     #[cfg(unix)]
     {
@@ -16,11 +28,13 @@ pub(crate) fn run(command: &mut Command, timeout: Duration) -> Result<ProcessExi
         command.process_group(0);
     }
     let mut child = command.spawn()?;
-    let result = wait(&mut child, timeout);
-    if let Ok(Some(status)) = result {
+    let result = wait(&mut child, timeout, stop);
+    let stopped = matches!(result, Ok(Ended::Stopped));
+    if let Ok(Ended::Exited(status)) = result {
         return Ok(ProcessExit {
             status,
             timed_out: false,
+            stopped: false,
         });
     }
     #[cfg(unix)]
@@ -34,18 +48,31 @@ pub(crate) fn run(command: &mut Command, timeout: Duration) -> Result<ProcessExi
     result?;
     Ok(ProcessExit {
         status: status?,
-        timed_out: true,
+        timed_out: !stopped,
+        stopped,
     })
 }
 
-fn wait(child: &mut Child, timeout: Duration) -> Result<Option<ExitStatus>> {
+/// How waiting for a child ended.
+enum Ended {
+    Exited(ExitStatus),
+    TimedOut,
+    Stopped,
+}
+
+fn wait(child: &mut Child, timeout: Duration, stop: &mut dyn FnMut() -> bool) -> Result<Ended> {
     let start = Instant::now();
+    let mut tick = 0u64;
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
+            return Ok(Ended::Exited(status));
         }
         if start.elapsed() >= timeout {
-            return Ok(None);
+            return Ok(Ended::TimedOut);
+        }
+        tick += 1;
+        if tick.is_multiple_of(10) && stop() {
+            return Ok(Ended::Stopped);
         }
         std::thread::sleep(Duration::from_millis(10));
     }

@@ -368,7 +368,20 @@ fn group_capacity_events(events: Vec<Value>) -> BTreeMap<String, Vec<Value>> {
     grouped
 }
 
+/// A scenario's row; a launch the lens stopped on a decided failure is
+/// named in `decided_failure`.
 fn capacity_scenario_summary(scenario: String, events: Vec<Value>) -> Value {
+    let stopped = events
+        .iter()
+        .find_map(|event| event.get("launch_stopped").cloned());
+    let mut row = scenario_summary(scenario, events);
+    if let Some(stopped) = stopped {
+        row["decided_failure"] = stopped;
+    }
+    row
+}
+
+fn scenario_summary(scenario: String, events: Vec<Value>) -> Value {
     let mut events = aggregate_capacity_repetitions(events);
     events.sort_by_key(|event| event["step_index"].as_i64().unwrap_or(0));
     let (family, profile_id) = capacity_config(&scenario);
@@ -615,6 +628,44 @@ mod tests {
                 (reached == Some(false)).then_some(10000)
             );
         }
+    }
+
+    #[test]
+    fn a_stopped_launch_is_a_real_failing_sample_and_never_a_success() {
+        let stopped = json!({"reason": "decided_failure", "scenario": "tab_count_ceiling",
+            "workload_value": 10000, "metric": "/elapsed_ns", "value": 1.54e9, "limit": 1.4e8,
+            "factor": 10.0, "larger_workloads": "not_attempted"});
+        let event = json!({"scenario": "tab_count_ceiling", "operation_budget": {"threshold_ms": 140},
+            "step_index": 0, "repeat_index": 0, "workload_value": 10000, "elapsed_ns": 1_540_000_000u64,
+            "status": "ok", "launch_stopped": stopped});
+        let payload = summarize_capacity(vec![event], "completed");
+        let typed: crate::artifacts::capacity_report::CapacityReportArtifact =
+            serde_json::from_value(payload).unwrap();
+        let row = &typed.scenarios[0];
+        let decided = row.decided_failure.as_ref().unwrap();
+        assert_eq!(
+            (decided.factor, decided.workload_value),
+            (10.0, Some(10000))
+        );
+        assert_eq!(decided.larger_workloads, "not_attempted");
+        // The repetition is a real sample over its budget (the gate fails on
+        // it); the step is incomplete, so no workload is demonstrated.
+        let sample = &row.samples[0];
+        assert!(sample.elapsed_ms.unwrap() > row.threshold_ms);
+        assert!(!sample.complete);
+        assert_eq!(
+            sample.raw_repetitions[0]["launch_stopped"]["reason"],
+            "decided_failure"
+        );
+        assert_eq!(row.demonstrated_workload(), None);
+        // A launch the lens did not stop has no such field at all.
+        let plain = summarize_capacity(
+            vec![
+                json!({"scenario": "tab_count_ceiling", "step_index": 0, "elapsed_ns": 10, "status": "ok"}),
+            ],
+            "completed",
+        );
+        assert!(plain["scenarios"][0].get("decided_failure").is_none());
     }
 
     #[test]

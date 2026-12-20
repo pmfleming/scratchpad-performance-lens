@@ -24,6 +24,8 @@ pub(crate) struct Launch {
     pub(crate) timed_out: Option<bool>,
     pub(crate) output_path: Option<String>,
     pub(crate) stderr_path: Option<String>,
+    /// Why the lens stopped the launch, if it did.
+    pub(crate) stopped: Option<String>,
 }
 
 /// Inserts launch `ordinal` of `run_id` with its archived output and stderr.
@@ -59,6 +61,7 @@ pub(crate) fn insert_launch(
         output_ends_with_newline: output.map(|bytes| bytes.last() == Some(&b'\n')),
         stderr_path: launch.stderr_path.as_deref(),
         stderr_sha256,
+        stopped: launch.stopped.as_deref(),
     };
     insert(store, "launch", &row, Conflict::Fail)?;
     if let Some(lines) = lines {

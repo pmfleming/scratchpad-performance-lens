@@ -177,6 +177,32 @@ with its reason, and writes them to the run store before anything is built
   focused rerun's artifact at the root must read `runs/<run-id>/` (the
   `run_scope.directory` of its `measure_run.json`, also printed in its output).
 
+## Decided failures
+
+Any failed repetition fails a gate, whatever the median. So once a probe launch
+has reported a finished repetition over its budget by a large factor, no later
+repetition can make the gate pass, and waiting out the launch's time limit only
+turns a real failing sample into a timeout. The project may declare that
+factor (`decided_failure_factor`, above 1: top-level in the measurement
+manifest for every capacity and resource budget, or on one budget entry, which
+wins). Without one the lens behaves exactly as before; Scratchpad declares none.
+
+With a factor, the lens reads the launch's output while it runs. When a
+finished repetition's budget metric (a capacity budget's `elapsed_ns` against
+`threshold_ms`, a resource budget's `metric` against `max`) exceeds factor times
+the limit, it stops the launch and its process group. The repetition that
+decided it stays a real sample (the gate fails on it, verified as any other
+observation); the step it interrupted is not a sample; larger workloads are not
+attempted, so their scale check stays unproven, never passed. The launch counts
+as a failure (the producer fails, as for a timeout), and it is told apart from a
+timeout everywhere: its rows carry `launch_stopped` (reason `decided_failure`,
+scenario, workload, metric, value, limit, factor), the scenario's row
+`decided_failure` (typed in the capacity report), its span outcome is
+`stopped_decided_failure`, and its store row `launch.stopped =
+'decided_failure'` with `timed_out` false. Wrong-answer path: a larger workload
+that would pass although a smaller one failed by the factor; it is reported
+unproven, the safe side.
+
 ## Statistical contracts
 
 ### Criterion

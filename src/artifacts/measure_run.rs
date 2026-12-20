@@ -133,6 +133,9 @@ pub enum PhaseOutcome {
     Ok,
     Failed,
     TimedOut,
+    /// The lens stopped a probe launch once a finished repetition was over
+    /// its budget by the factor the project declares: a decided failure.
+    StoppedDecidedFailure,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]

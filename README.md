@@ -160,6 +160,12 @@ none works as before.
 - `control`: `true` on such a manifest entry, or `control_parameters` (a list
   of declared parameters) on a Criterion group. A partial run also measures
   the declared controls, marked `control`.
+- `decided_failure_factor`: a number above 1, top-level in the manifest or on a
+  `capacity_budgets` or `resource_budgets` entry (which wins). A probe launch
+  stops once a finished repetition is over its budget by that factor; see
+  [Decided failures](docs/measurement-integrity.md#decided-failures). Off when
+  absent. Unlike the marks above, it is part of a case's definition (it changes
+  what a run measures).
 
 ## Precise outcomes and residency diagnostics
 

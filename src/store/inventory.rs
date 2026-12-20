@@ -111,12 +111,16 @@ fn registry_digest() -> String {
 
 /// Manifest-level policy every case shares.
 fn policy(manifest: &Value) -> String {
-    json!({
+    let mut policy = json!({
         "manifest_version": manifest["version"],
         "outcome_contract_version": manifest["outcome_contract_version"],
         "durability_policy_version": manifest["durability_policy"]["version"],
-    })
-    .to_string()
+    });
+    // A declared decided-failure factor changes what probe cases measure.
+    if let Some(factor) = manifest.get("decided_failure_factor") {
+        policy["decided_failure_factor"] = factor.clone();
+    }
+    policy.to_string()
 }
 
 fn cases(manifest: &Value, metadata: &std::collections::HashMap<String, Value>) -> Vec<CaseDef> {
@@ -320,6 +324,16 @@ mod tests {
             .collect();
         assert!(tabs.contains(&("criterion/tab_reorder_latency/1000", "benchmark")));
         assert!(tabs.contains(&("capacity_budgets/tab_count_ceiling", "capacity")));
+        // Declaring a decided-failure factor changes every definition.
+        let factored = read("read_at_run_start", &|path: &str| {
+            let mut manifest = manifest();
+            manifest["decided_failure_factor"] = json!(10);
+            (path == "benches/measurement_manifest.json")
+                .then(|| manifest.to_string().into_bytes())
+                .or_else(|| files(16.0)(path))
+        })
+        .unwrap();
+        assert_ne!(factored.cases[0].id(), first.cases[0].id());
         // A changed budget changes that case's definition and the inventory.
         let second = read("read_at_run_start", &files(20.0)).unwrap();
         assert_ne!(second.cases[2].id(), reorder.id());
