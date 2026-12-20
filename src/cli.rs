@@ -1,5 +1,6 @@
 use crate::app_package;
 use crate::artifacts;
+use crate::artifacts::measure_run::LockMode;
 use crate::config::LensConfig;
 use crate::producers;
 use anyhow::{bail, Result};
@@ -21,6 +22,7 @@ const PRODUCERS: &[ProducerSpec] = &[
             producers::residency::measure,
             &[],
         )
+        .launching_own()
     },
     ProducerSpec::new(
         "slowspots",
@@ -71,6 +73,7 @@ const PRODUCERS: &[ProducerSpec] = &[
             producers::flamegraphs,
             &[],
         )
+        .launching_own()
     },
     ProducerSpec::new(
         "speed-report",
@@ -115,6 +118,8 @@ struct ProducerSpec {
     benchmarks: &'static [&'static str],
     /// Probe binaries the producer launches, built once per run.
     probes: &'static [&'static str],
+    /// Launches executables it builds itself (residency probes, cargo flamegraph).
+    launches_own: bool,
     standard_run: bool,
     supports_index_only: bool,
 }
@@ -132,6 +137,7 @@ impl ProducerSpec {
             run,
             benchmarks,
             probes: &[],
+            launches_own: false,
             standard_run: true,
             supports_index_only: false,
         }
@@ -139,6 +145,21 @@ impl ProducerSpec {
 
     const fn with_probes(self, probes: &'static [&'static str]) -> Self {
         Self { probes, ..self }
+    }
+
+    const fn launching_own(self) -> Self {
+        Self {
+            launches_own: true,
+            ..self
+        }
+    }
+
+    /// Whether the producer runs a bench executable or probe, which must run
+    /// alone on the machine.
+    fn launches(&self, options: &MeasureOptions) -> bool {
+        self.launches_own
+            || !self.probes.is_empty()
+            || (!self.benchmarks.is_empty() && !options.skip_bench)
     }
 }
 
@@ -152,6 +173,10 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     Measure(MeasureArgs),
+    /// Run a command under the machine lock: exclusive (timing) unless --shared
+    /// (builds and tests). The command sees SPLENS_MACHINE_LOCK and does not
+    /// take the lock again.
+    Lock(LockArgs),
     Catalog(ConfigArgs),
     /// Generate promise definitions without inventing current verdicts.
     DescribePromises(DescribeArgs),
@@ -171,6 +196,20 @@ enum Command {
     MeasureLargeDirtySave(crate::session_tools::MeasureLargeDirtySaveArgs),
     /// Archive usage/archive/history maintenance and subsequent save samples.
     MeasureSessionMaintenance(crate::session_tools::MeasureLargeDirtySaveArgs),
+}
+
+#[derive(Debug, Parser)]
+struct LockArgs {
+    #[arg(long, help = "Take the lock shared, as builds and tests do")]
+    shared: bool,
+    #[arg(
+        long,
+        help = "Give up after this many seconds [default: SPLENS_LOCK_WAIT_SECS or 7200]"
+    )]
+    wait_secs: Option<u64>,
+    /// The command and its arguments, after `--`.
+    #[arg(last = true, required = true)]
+    command: Vec<String>,
 }
 
 #[derive(Debug, Parser)]
@@ -253,10 +292,16 @@ pub(crate) struct MeasureOptions {
 }
 
 pub fn run_cli() -> Result<()> {
-    let cli = Cli::parse();
-    match cli.command {
+    match Cli::parse().command {
+        Command::Lock(args) => {
+            let code = crate::machine_lock::run_locked(args.shared, args.wait_secs, &args.command)?;
+            std::process::exit(code)
+        }
+        Command::Measure(args) => measure(args),
         Command::Catalog(args) => catalog(args),
-        Command::MeasureInstructions(args) => producers::instructions::measure(args),
+        Command::Telemetry(args) => telemetry(args),
+        Command::Schema(args) => schema(args),
+        Command::Validate(args) => validate(args),
         Command::ImportResidency(args) => {
             let c = LensConfig::load(args.config.as_deref())?;
             producers::residency::import(&c, &args.input, &args.scenarios)
@@ -265,22 +310,14 @@ pub fn run_cli() -> Result<()> {
             let c = LensConfig::load(args.config.as_deref())?;
             producers::describe_promises(&c.project_root, &args.output)
         }
-        Command::Validate(args) => {
-            let config = LensConfig::load(args.config.as_deref())?;
-            producers::validate_registry(&config.project_root)?;
-            let manifest = crate::outcomes::load(&config.project_root)?;
-            if manifest.get("durability_policy").is_some() {
-                crate::residency::validate_policy(&manifest["durability_policy"])?;
-            }
-            if manifest["diagnostics"].get("residency").is_some() {
-                crate::residency::analyze(&manifest, Vec::new(), &[])?;
-            }
-            println!("Promise registry is satisfiable.");
-            Ok(())
-        }
-        Command::Telemetry(args) => telemetry(args),
-        Command::Measure(args) => measure(args),
-        Command::Schema(args) => schema(args),
+        other => run_diagnostic(other),
+    }
+}
+
+/// The opt-in diagnostics and baseline tools.
+fn run_diagnostic(command: Command) -> Result<()> {
+    match command {
+        Command::MeasureInstructions(args) => producers::instructions::measure(args),
         Command::AcceptBaseline(args) => crate::baselines::accept(args),
         Command::CompareBaseline(args) => crate::baselines::compare(args),
         Command::CompareSessionBaseline(args) => {
@@ -292,7 +329,22 @@ pub fn run_cli() -> Result<()> {
         Command::MeasureSessionMaintenance(args) => {
             crate::session_tools::measure_session_maintenance(args)
         }
+        _ => unreachable!("run_cli handles every other command"),
     }
+}
+
+fn validate(args: ConfigArgs) -> Result<()> {
+    let config = LensConfig::load(args.config.as_deref())?;
+    producers::validate_registry(&config.project_root)?;
+    let manifest = crate::outcomes::load(&config.project_root)?;
+    if manifest.get("durability_policy").is_some() {
+        crate::residency::validate_policy(&manifest["durability_policy"])?;
+    }
+    if manifest["diagnostics"].get("residency").is_some() {
+        crate::residency::analyze(&manifest, Vec::new(), &[])?;
+    }
+    println!("Promise registry is satisfiable.");
+    Ok(())
 }
 
 fn catalog(args: ConfigArgs) -> Result<()> {
@@ -352,26 +404,13 @@ fn measure(args: MeasureArgs) -> Result<()> {
     let selected = selected_producers(&args.tool);
     validate_measure_options(&selected, &options)?;
     let mut run_report = run_report::RunReport::start(&config.output_dir, &args.tool, &selected)?;
-    if matches!(
-        args.tool.as_str(),
-        "all" | "promises" | "all-with-flamegraphs" | "performance-review"
-    ) {
-        if let Err(error) = producers::validate_registry(&config.project_root) {
+    let failures = match measure_run(&args.tool, &config, &selected, &options, &mut run_report) {
+        Ok(failures) => failures,
+        Err(error) => {
             run_report.abort(&error)?;
             return Err(error);
         }
-    }
-    let root = &config.project_root;
-    let failures = crate::builds::with_run_builds(root, || {
-        crate::provenance::with_run_context(root, || {
-            prebuild(&config, &selected, &options);
-            // Bind every producer's evidence to the sources as the builds left them.
-            crate::provenance::context(root);
-            let mut failures = run_producers(&config, &selected, &options, &mut run_report)?;
-            failures.extend(check_sources(&config, &selected, &mut run_report)?);
-            Ok::<_, anyhow::Error>(failures)
-        })
-    })?;
+    };
     run_report.complete(failures.is_empty())?;
     if !failures.is_empty() {
         bail!(
@@ -381,6 +420,38 @@ fn measure(args: MeasureArgs) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Takes the machine lock, builds once, runs the producers and checks the
+/// sources, returning the producers' failures. An error stops the run.
+fn measure_run(
+    tool: &str,
+    config: &LensConfig,
+    selected: &[&ProducerSpec],
+    options: &MeasureOptions,
+    run_report: &mut run_report::RunReport,
+) -> Result<Vec<String>> {
+    let mut lock = crate::machine_lock::MeasureLock::new()?;
+    run_report.machine_lock(lock.record())?;
+    if matches!(
+        tool,
+        "all" | "promises" | "all-with-flamegraphs" | "performance-review"
+    ) {
+        producers::validate_registry(&config.project_root)?;
+    }
+    let root = &config.project_root;
+    crate::builds::with_run_builds(root, || {
+        crate::provenance::with_run_context(root, || {
+            lock.hold(LockMode::Shared, "building")?;
+            prebuild(config, selected, options);
+            // Bind every producer's evidence to the sources as the builds left them.
+            crate::provenance::context(root);
+            lock.release();
+            let mut failures = run_producers(config, selected, options, &mut lock, run_report)?;
+            failures.extend(check_sources(config, selected, run_report)?);
+            Ok(failures)
+        })
+    })
 }
 
 /// Builds every probe and bench target the selected producers launch, one
@@ -439,11 +510,14 @@ fn check_sources(
     )))
 }
 
-/// Runs the producers in order and returns their failures.
+/// Runs the producers in order and returns their failures. Each producer
+/// holds the machine lock exclusively when it launches anything and shared
+/// otherwise, and lets it go when it ends.
 fn run_producers(
     config: &LensConfig,
     selected: &[&ProducerSpec],
     options: &MeasureOptions,
+    lock: &mut crate::machine_lock::MeasureLock,
     run_report: &mut run_report::RunReport,
 ) -> Result<Vec<String>> {
     let mut failures = Vec::new();
@@ -456,34 +530,52 @@ fn run_producers(
                 .benchmarks
                 .iter()
                 .all(|benchmark| completed_benchmarks.contains(benchmark));
-        run_report.begin(producer, producer_options.clone())?;
-        eprintln!("Starting {}...", producer.tool);
-        let start = std::time::Instant::now();
-        let result = run_producer(config, producer, producer_options);
-        let elapsed = start.elapsed();
-        run_report.finish(producer, elapsed, &result)?;
-        let outcome = if result.is_ok() {
-            "completed"
+        let mode = if producer.launches(&producer_options) {
+            LockMode::Exclusive
         } else {
-            "failed"
+            LockMode::Shared
         };
-        eprintln!(
-            "{} finished in {:.2}s ({outcome})",
-            producer.tool,
-            elapsed.as_secs_f64()
-        );
+        lock.hold(mode, producer.tool)?;
+        let result = run_reported(config, producer, producer_options, run_report)?;
+        lock.release();
         match result {
             Ok(()) if !options.skip_bench => {
                 completed_benchmarks.extend(producer.benchmarks.iter().copied())
             }
             Ok(()) => {}
-            Err(error) => {
-                eprintln!("{} failed: {error:#}", producer.tool);
-                failures.push(format!("{}: {error:#}", producer.tool));
-            }
+            Err(error) => failures.push(format!("{}: {error:#}", producer.tool)),
         }
     }
     Ok(failures)
+}
+
+/// Runs one producer between its rows of the run report.
+fn run_reported(
+    config: &LensConfig,
+    producer: &ProducerSpec,
+    options: MeasureOptions,
+    run_report: &mut run_report::RunReport,
+) -> Result<Result<()>> {
+    run_report.begin(producer, options.clone())?;
+    eprintln!("Starting {}...", producer.tool);
+    let start = std::time::Instant::now();
+    let result = run_producer(config, producer, options);
+    let elapsed = start.elapsed();
+    run_report.finish(producer, elapsed, &result)?;
+    let outcome = if result.is_ok() {
+        "completed"
+    } else {
+        "failed"
+    };
+    eprintln!(
+        "{} finished in {:.2}s ({outcome})",
+        producer.tool,
+        elapsed.as_secs_f64()
+    );
+    if let Err(error) = &result {
+        eprintln!("{} failed: {error:#}", producer.tool);
+    }
+    Ok(result)
 }
 
 fn run_producer(

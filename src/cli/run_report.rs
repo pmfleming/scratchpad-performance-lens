@@ -1,8 +1,8 @@
 //! Runner cost is diagnostic metadata, never application latency or promise proof.
 use super::{MeasureOptions, ProducerSpec};
 use crate::artifacts::measure_run::{
-    MeasureRunArtifact, PhaseSpan, ProducerRun, ProducerStatus, RunStatus, SourceCheck,
-    SCHEMA_VERSION,
+    MachineLockRecord, MeasureRunArtifact, PhaseSpan, ProducerRun, ProducerStatus, RunStatus,
+    SourceCheck, SCHEMA_VERSION,
 };
 use crate::phases;
 use anyhow::Result;
@@ -110,6 +110,11 @@ impl RunReport {
         let saved = self.save();
         phases::deactivate();
         saved
+    }
+
+    pub(super) fn machine_lock(&mut self, lock: MachineLockRecord) -> Result<()> {
+        self.payload.machine_lock = Some(lock);
+        self.save()
     }
 
     pub(super) fn source_check(&mut self, check: SourceCheck) -> Result<()> {

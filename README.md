@@ -408,6 +408,15 @@ the run's `elapsed_seconds`.
 cargo run --bin splens -- measure search --skip-bench --config examples/scratchpad.toml
 ```
 
+Timing runs alone on the machine. `splens lock [--shared] [--wait-secs N] -- CMD…`
+runs a command under the machine lock `${XDG_RUNTIME_DIR:-/tmp}/splens/machine.lock`:
+exclusive for timing, `--shared` for builds and tests. `measure` takes the same
+lock itself (shared while building, exclusive while a producer launches bench
+executables or probes, released between producers) and does not take it again
+when it runs under one: `splens lock` sets `SPLENS_MACHINE_LOCK`, and a lock held
+by an ancestor `flock` is found in `/proc/locks`. See
+`docs/measurement-integrity.md` (Machine lock).
+
 For repository-quality metrics, run a sibling `rust-quality-lens` checkout
 from this workspace (adjust the relative path if needed):
 

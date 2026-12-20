@@ -56,6 +56,9 @@ pub struct MeasureRunArtifact {
     /// Every executable the run built to launch, as Cargo reported it.
     #[serde(default)]
     pub executables: Vec<ExecutableIdentity>,
+    /// The machine lock the run took or ran under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_lock: Option<MachineLockRecord>,
     /// Whether the sources stayed as the run found them after its builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_check: Option<SourceCheck>,
@@ -89,6 +92,8 @@ pub enum PhaseKind {
     /// A Cargo build or `cargo bench --no-run`.
     #[default]
     Build,
+    /// Waiting for the machine lock.
+    LockWait,
     /// `cargo metadata` to find the target directory.
     CargoMetadata,
     /// SHA-256 of an executable the run launches.
@@ -206,4 +211,27 @@ pub struct SourceCheck {
     pub status: SourceStatus,
     /// Top-level context fields that differ, such as `source_fingerprint`.
     pub changed: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LockMode {
+    /// Builds and tests: several at once, never during a timing run.
+    Shared,
+    /// Timing: alone on the machine.
+    Exclusive,
+}
+
+/// The machine lock the run took, or the one it ran under.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+pub struct MachineLockRecord {
+    pub path: String,
+    /// The lock the run was started under, which it then did not take
+    /// again; absent when the run took the lock itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inherited: Option<LockMode>,
+    /// Who holds the inherited lock: `SPLENS_MACHINE_LOCK` or an ancestor
+    /// process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inherited_from: Option<String>,
 }

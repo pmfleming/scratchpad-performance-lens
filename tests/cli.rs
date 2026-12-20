@@ -2,10 +2,14 @@ use serde_json::Value;
 use std::path::Path;
 use std::process::{Command, Output};
 
+/// Runs `bin` with a machine lock of its own, so that a test neither waits
+/// for nor blocks the real one.
 fn run(bin: &str, root: &Path, args: &[&str]) -> Output {
     Command::new(bin)
         .args(args)
         .current_dir(root)
+        .env("XDG_RUNTIME_DIR", lock_directory())
+        .env_remove("SPLENS_MACHINE_LOCK")
         .output()
         .expect("lens should run")
 }
@@ -205,4 +209,92 @@ fn all_rejects_unsatisfiable_registry_before_running_and_rejects_inapplicable_fl
             "{stderr}"
         );
     }
+}
+
+fn lock_directory() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("splens-tests-{}", std::process::id()))
+}
+
+#[test]
+fn lock_runs_a_command_under_the_machine_lock_without_taking_it_twice() {
+    let root = tempfile::tempdir().unwrap();
+    let bin = env!("CARGO_BIN_EXE_splens");
+    let held = |args: &[&str]| {
+        let output = run(bin, root.path(), args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    let print = ["sh", "-c", "echo $SPLENS_MACHINE_LOCK"];
+    let shared = [&["lock", "--shared", "--"][..], &print].concat();
+    assert_eq!(held(&shared), "shared");
+    // Nested under an exclusive lock: no second lock, so no wait on itself.
+    let nested = [&["lock", "--", bin, "lock", "--shared", "--"][..], &print].concat();
+    assert_eq!(held(&nested), "exclusive");
+    let status = run(bin, root.path(), &["lock", "--", "sh", "-c", "exit 7"]);
+    assert_eq!(status.status.code(), Some(7));
+    // Under a shared lock an exclusive one can never be had: refuse, never hang.
+    let refused = run(
+        bin,
+        root.path(),
+        &["lock", "--shared", "--", bin, "lock", "--", "true"],
+    );
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("shared"));
+}
+
+#[test]
+fn a_busy_lock_is_waited_for_within_a_bound_that_names_the_holder() {
+    let root = tempfile::tempdir().unwrap();
+    let path = lock_directory().join("splens/machine.lock");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .unwrap();
+    file.lock_shared().unwrap();
+    let bin = env!("CARGO_BIN_EXE_splens");
+    // Shared holders share; an exclusive request waits, then names the holder.
+    assert!(run(bin, root.path(), &["lock", "--shared", "--", "true"])
+        .status
+        .success());
+    let output = run(
+        bin,
+        root.path(),
+        &["lock", "--wait-secs", "1", "--", "true"],
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!("pid {}", std::process::id())),
+        "{stderr}"
+    );
+    file.unlock().unwrap();
+}
+
+#[test]
+fn measure_under_a_shared_lock_refuses_to_time_and_records_why() {
+    let root = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_splens"))
+        .args(["measure", "slowspots"])
+        .current_dir(root.path())
+        .env("XDG_RUNTIME_DIR", lock_directory())
+        .env("SPLENS_MACHINE_LOCK", "shared")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("shared machine lock"), "{stderr}");
+    let run: Value = serde_json::from_slice(
+        &std::fs::read(root.path().join("target/analysis/measure_run.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(run["status"], "failed");
+    assert_eq!(run["machine_lock"]["inherited"], "shared");
+    assert_eq!(run["producers"][0]["status"], "pending");
 }

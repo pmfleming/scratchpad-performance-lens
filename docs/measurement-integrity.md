@@ -314,6 +314,24 @@ confirmed repeat is a confirmed result. The run's Criterion manifest keeps the
 same record under `near_budget_repeats`. Resource trials that straddle a limit are uncertain,
 and scale proof cannot select only their fastest sample.
 
+## Machine lock
+
+Timing needs the machine to itself. `splens measure` takes the machine lock
+`${XDG_RUNTIME_DIR:-/tmp}/splens/machine.lock` (an `flock` the kernel frees when
+the holder exits): shared while it builds and while a producer only reads and
+reports, exclusive while a producer runs a bench executable, probe or its hash
+controls, and released between producers so a waiting timing run of another
+process can go. Builds and tests elsewhere take the same file shared (the
+`heavy` script, `splens lock --shared -- CMD`); other timing takes it exclusively
+(the `timing` script, `splens lock -- CMD`). A waiting run says on stderr which
+processes hold the lock and gives up after `SPLENS_LOCK_WAIT_SECS` (default
+7,200 s). A run started under the lock does not take it again: `splens lock`
+sets `SPLENS_MACHINE_LOCK` for its command, and a lock an ancestor process holds
+(plain `flock` in the scripts) is found in `/proc/locks`. Under an inherited
+exclusive lock measure takes nothing; under an inherited shared lock it refuses
+to time rather than wait for itself. `measure_run.json` records the lock under
+`machine_lock` and every wait as a `lock_wait` span.
+
 ## Evolving project contracts
 
 Maintenance diagnostics read scenario IDs and save requirements from the project

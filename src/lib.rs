@@ -3,6 +3,7 @@ mod artifacts;
 mod builds;
 mod cli;
 mod config;
+mod machine_lock;
 mod phases;
 mod process;
 mod producers;

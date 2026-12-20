@@ -1,6 +1,20 @@
 use serde_json::{json, Value};
 use std::process::Command;
 
+/// `splens` with a machine lock of its own, so that a test neither waits for
+/// nor blocks the real one.
+fn splens() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_splens"));
+    command
+        .env("XDG_RUNTIME_DIR", lock_directory())
+        .env_remove("SPLENS_MACHINE_LOCK");
+    command
+}
+
+fn lock_directory() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("splens-tests-{}", std::process::id()))
+}
+
 /// The run built its probes in one Cargo call before the producer and
 /// recorded the launched executable's SHA-256 and length.
 fn assert_built_once_and_identified(
@@ -83,7 +97,7 @@ fn probes_use_cargo_executables_with_environment_or_configured_target_directorie
     for via_environment in [true, false] {
         let root = tempfile::tempdir()?;
         let destination = frame_probe_crate(root.path())?;
-        let mut command = Command::new(env!("CARGO_BIN_EXE_splens"));
+        let mut command = splens();
         command
             .args(["measure", "frame-metrics"])
             .current_dir(root.path())
@@ -200,7 +214,7 @@ fn exercise_event_probes(root: &std::path::Path, target: &std::path::Path) -> an
         ("resources", false, "resource_profiles.json"),
         ("capacity", true, "capacity_report.json"),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_splens"))
+        let output = splens()
             .args(["measure", tool])
             .current_dir(root)
             .env("CARGO_TARGET_DIR", target)
@@ -257,7 +271,7 @@ fn exercise_event_probes(root: &std::path::Path, target: &std::path::Path) -> an
         root.join("benches/measurement_manifest.json"),
         manifest.to_string(),
     )?;
-    let output = Command::new(env!("CARGO_BIN_EXE_splens"))
+    let output = splens()
         .args(["measure", "resources"])
         .current_dir(root)
         .env("CARGO_TARGET_DIR", target)
@@ -304,7 +318,7 @@ fn unverified_criterion_cannot_supply_evidence_or_pass_fail_on_slow() -> anyhow:
         })
         .to_string(),
     )?;
-    let output = Command::new(env!("CARGO_BIN_EXE_splens"))
+    let output = splens()
         .args(["measure", "search", "--skip-bench", "--fail-on-slow"])
         .env_remove("CARGO_TARGET_DIR")
         .current_dir(root.path())
