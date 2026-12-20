@@ -7,10 +7,12 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Runs each suite's bench executable with `--bench` and `args`, in the
-/// order Cargo runs bench targets (by name), stopping at the first failure
-/// as `cargo bench` does. The executable comes from the run's single
-/// `cargo bench --no-run`, or from Cargo now when no run built it.
+/// Runs each suite's bench executable with `--bench`, `--noplot` and `args`,
+/// in the order Cargo runs bench targets (by name), stopping at the first
+/// failure as `cargo bench` does. `--noplot` only drops Criterion's HTML
+/// and SVG report; the JSON the lens reads and the baseline comparison stay.
+/// The executable comes from the run's single `cargo bench --no-run`, or
+/// from Cargo now when no run built it.
 pub(super) fn run_suites(root: &Path, suites: &[&str], args: &[&str], label: &str) -> Result<()> {
     eprintln!("{label}");
     let mut ordered = suites.to_vec();
@@ -27,7 +29,7 @@ fn run_suite(root: &Path, suite: &str, args: &[&str]) -> Result<()> {
     // Criterion finds its output directory through Cargo when Cargo runs it;
     // name the directory the lens reads instead.
     let status = Command::new(&executable)
-        .arg("--bench")
+        .args(["--bench", "--noplot"])
         .args(args)
         .current_dir(root)
         .env("CRITERION_HOME", criterion_dir(root))
@@ -41,7 +43,7 @@ fn run_suite(root: &Path, suite: &str, args: &[&str]) -> Result<()> {
     });
     ensure!(
         status.success(),
-        "{} --bench {} exited with {status}",
+        "{} --bench --noplot {} exited with {status}",
         executable.display(),
         args.join(" ")
     );

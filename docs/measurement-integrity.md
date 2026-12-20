@@ -61,11 +61,16 @@ A `measure` invocation builds once, before its first producer: one
 `--message-format`. Cargo remains the judge of freshness; there is no
 "binaries are current" shortcut. A failed batch is retried target by target so
 that one broken target fails only the producers that need it. Bench executables
-are then run directly with `--bench` and the same filter arguments `cargo bench`
-passed, in Cargo's order (by target name), from the project root, with
+are then run directly with `--bench`, `--noplot` and the same filter arguments
+`cargo bench` passed, in Cargo's order (by target name), from the project root, with
 `CRITERION_HOME` set to the Criterion directory the lens reads. The SHA-256
 and length of every executable the run launches are recorded in
-`measure_run.json` under `executables`.
+`measure_run.json` under `executables`. `--noplot` turns off only
+Criterion's HTML and SVG reporter (Criterion 0.8.2 `lib.rs` `without_plots`): the
+`sample.json`, `tukey.json`, `estimates.json` and `benchmark.json` it writes, the
+comparison with the previous run (`change/estimates.json`) and the copy to `base/`
+do not depend on it (`analysis/mod.rs`, `analysis/compare.rs`). HTML reports left
+by earlier plotting runs stay on disk and go stale; the lens never reads them.
 
 ## Statistical contracts
 

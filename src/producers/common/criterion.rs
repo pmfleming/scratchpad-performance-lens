@@ -368,7 +368,7 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&launched)?.trim(),
             format!(
-                "--bench|{}|{}",
+                "--bench --noplot|{}|{}",
                 directory.display(),
                 root.path().canonicalize()?.display()
             )
