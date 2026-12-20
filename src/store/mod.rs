@@ -301,6 +301,15 @@ impl Store {
         .with_context(|| format!("store: {sql}"))
     }
 
+    /// Whether the store has table `name` (a store at an older step may not).
+    pub(crate) fn has_table(&self, name: &str) -> bool {
+        self.integer(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = ?1",
+            vec![Value::Text(name.into())],
+        )
+        .is_ok_and(|count| count > 0)
+    }
+
     /// Every row of a query, as raw values.
     pub(crate) fn rows(&self, sql: &str, parameters: Vec<Value>) -> Result<Vec<Vec<Value>>> {
         Ok(self.named_rows(sql, parameters)?.1)

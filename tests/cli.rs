@@ -338,7 +338,7 @@ fn db_commands_create_describe_check_and_list_a_store_of_their_own() {
         text(&["db", "path", "--database", database]).trim(),
         database
     );
-    assert!(text(&["db", "init", "--database", database]).contains("at schema step 3"));
+    assert!(text(&["db", "init", "--database", database]).contains("at schema step 4"));
     assert!(text(&["db", "info", "--database", database]).contains("schema step 1:"));
     assert!(text(&["db", "check", "--database", database]).contains("is intact"));
     assert!(text(&["db", "runs", "--database", database]).starts_with("run_id\t"));

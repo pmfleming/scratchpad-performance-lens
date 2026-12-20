@@ -34,6 +34,12 @@ const TABLES: &[&str] = &[
     "baseline",
     "comparison",
     "comparison_item",
+    "frame_run",
+    "frame_item",
+    "frame_launch",
+    "frame_result",
+    "ab_block",
+    "ab_verdict",
 ];
 
 /// A description of `store` for people.
@@ -76,6 +82,7 @@ pub(crate) fn info(store: &Store) -> Result<Vec<String>> {
     }
     let counts = TABLES
         .iter()
+        .filter(|table| store.has_table(table))
         .map(|table| {
             let count = store.integer(&format!("SELECT COUNT(*) FROM {table}"), Vec::new())?;
             Ok(format!("{table} {count}"))

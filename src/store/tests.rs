@@ -346,3 +346,21 @@ fn a_stopped_launch_is_told_apart_from_a_timeout() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn a_run_sealed_before_a_later_step_keeps_its_seal() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("perf.db");
+    {
+        let older = Store::open_steps(&path, &schema::STEPS[..3], true)?;
+        insert_run(&older, "sealed-at-step-3", "completed", &Host::current())?;
+    }
+    let store = Store::open(&path)?;
+    assert_eq!(store.applied.len(), schema::STEPS.len());
+    assert!(store.has_table("frame_result"));
+    assert!(
+        check::check(&store)?.is_empty(),
+        "step 4's tables hash only when a run has rows in them"
+    );
+    Ok(())
+}

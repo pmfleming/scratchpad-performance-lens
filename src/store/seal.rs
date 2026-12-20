@@ -27,14 +27,31 @@ pub(super) const RUN_TABLES: &[(&str, &str)] = &[
     ("artifact", "name"),
 ];
 
+/// Tables a later schema step added: hashed only when the run has rows in
+/// them, so the seals of runs written before the step stay valid.
+pub(super) const LATER_RUN_TABLES: &[(&str, &str)] = &[
+    ("frame_run", "run_id"),
+    ("frame_item", "case_id"),
+    ("frame_launch", "ordinal"),
+    ("frame_result", "launch, case_id"),
+    ("ab_block", "block, round, attempt"),
+    ("ab_verdict", "case_id"),
+];
+
 /// The seal of `run_id`'s rows as they are now.
 pub(super) fn compute(store: &Store, run_id: &str) -> Result<String> {
     let mut hasher = Sha256::new();
-    for (table, order) in RUN_TABLES {
+    let later = LATER_RUN_TABLES
+        .iter()
+        .filter(|(table, _)| store.has_table(table));
+    for (index, (table, order)) in RUN_TABLES.iter().chain(later).enumerate() {
         let (names, rows) = store.named_rows(
             &format!("SELECT * FROM {table} WHERE run_id = ?1 ORDER BY {order}"),
             vec![Value::Text(run_id.into())],
         )?;
+        if index >= RUN_TABLES.len() && rows.is_empty() {
+            continue;
+        }
         hasher.update(table.as_bytes());
         hasher.update([0x1e]);
         for row in rows {

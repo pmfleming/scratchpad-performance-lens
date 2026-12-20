@@ -220,6 +220,39 @@ per span kind and run), `promise_history` (each promise's outcome over runs).
 3. Why a launch was stopped (`src/store/schema/v3.sql`): `launch.stopped`
    (`decided_failure`, guarded by a trigger), NULL for every other launch.
 
+4. Development frame cases and A/B comparisons (`src/store/schema/v4.sql`),
+   never promise evidence:
+   - `frame_run`: what a `measure frames` or `splens ab` run is (`purpose`
+     `frames` or `ab`), its listing digest, windows, statistic, machine
+     identity and, for A/B, its seed, rounds cap, block seconds, threshold
+     floor, sides (label, origin, executable SHA-256 per suite), blocks and
+     the run it resumed.
+   - `frame_item`: every listed case with its disposition (`selected`,
+     `not_selected`, or `missing` when one side of an A/B run does not list
+     it) and reason.
+   - `frame_launch`: one bench launch: block, round, attempt, half, position,
+     side (`measured`, `base`, `candidate`), suite, executable SHA-256,
+     arguments, start, seconds, exit, timeout, whether the given windows
+     were used, and `carried_from` for a block copied by `--resume`.
+   - `frame_result`: one case of one launch: Criterion's samples, the median
+     time per iteration, Criterion's mean and interval, and the bench's frame
+     report; keyed by the executable's SHA-256 (with an index on case and
+     executable) so per-executable data such as instruction counts can join
+     it later.
+   - `ab_block`: one block attempt of an A/B run: its cases, order (`ABBA` or
+     `BAAB`), hash control and its status, the quiet-machine reading and
+     limits, the boot it ran in, whether the comparison uses it, and
+     `carried_from`.
+   - `ab_verdict`: each compared case: rounds, ratio candidate/base, interval,
+     the two orders' ratios, threshold and its source, verdict.
+   - `ab_overview`: a view of A/B runs with their verdict counts.
+
+   Triggers make the rows of a finished run immutable as for every run table,
+   keep an A/B run `partial`, and refuse gate outcomes, promise outcomes and
+   baselines for any run with a `frame_run` row. A run's seal hashes these
+   tables only when it has rows in them, so every seal written before the
+   step stays valid.
+
 A store that lacks a later additive step is read as it is by the reading
 commands (`db query`, `db runs`, `db info`, `db check`, `db export`) and by
 `splens plan`'s history, which uses step 1's columns only; it is never
