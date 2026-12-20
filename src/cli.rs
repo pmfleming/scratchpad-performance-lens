@@ -33,7 +33,8 @@ const PRODUCERS: &[ProducerSpec] = &[
         "frame_metrics.json",
         producers::frame_metrics,
         &[],
-    ),
+    )
+    .with_probes(&["frame_metrics", "realistic_frame_metrics"]),
     ProducerSpec::new(
         "search",
         "search_speed.json",
@@ -45,19 +46,22 @@ const PRODUCERS: &[ProducerSpec] = &[
         "search_workflow_metrics.json",
         producers::search_workflows,
         &[],
-    ),
+    )
+    .with_probes(&["search_workflow_metrics"]),
     ProducerSpec::new(
         "capacity",
         "capacity_report.json",
         producers::capacity_report,
         &[],
-    ),
+    )
+    .with_probes(&["capacity_probe"]),
     ProducerSpec::new(
         "resources",
         "resource_profiles.json",
         producers::resource_profiles,
         &[],
-    ),
+    )
+    .with_probes(&["resource_probe"]),
     ProducerSpec {
         standard_run: false,
         supports_index_only: true,
@@ -93,13 +97,15 @@ static PROMISE_CAPACITY: ProducerSpec = ProducerSpec::new(
     "capacity_report.json",
     producers::promise_capacity_report,
     &[],
-);
+)
+.with_probes(&["capacity_probe"]);
 static PROMISE_RESOURCES: ProducerSpec = ProducerSpec::new(
     "resources",
     "resource_profiles.json",
     producers::promise_resource_profiles,
     &[],
-);
+)
+.with_probes(&["resource_probe"]);
 
 #[derive(Clone, Copy, Debug)]
 struct ProducerSpec {
@@ -107,6 +113,8 @@ struct ProducerSpec {
     artifact: &'static str,
     run: ProducerRun,
     benchmarks: &'static [&'static str],
+    /// Probe binaries the producer launches, built once per run.
+    probes: &'static [&'static str],
     standard_run: bool,
     supports_index_only: bool,
 }
@@ -123,9 +131,14 @@ impl ProducerSpec {
             artifact,
             run,
             benchmarks,
+            probes: &[],
             standard_run: true,
             supports_index_only: false,
         }
+    }
+
+    const fn with_probes(self, probes: &'static [&'static str]) -> Self {
+        Self { probes, ..self }
     }
 }
 
@@ -339,7 +352,6 @@ fn measure(args: MeasureArgs) -> Result<()> {
     let selected = selected_producers(&args.tool);
     validate_measure_options(&selected, &options)?;
     let mut run_report = run_report::RunReport::start(&config.output_dir, &args.tool, &selected)?;
-
     if matches!(
         args.tool.as_str(),
         "all" | "promises" | "all-with-flamegraphs" | "performance-review"
@@ -349,46 +361,10 @@ fn measure(args: MeasureArgs) -> Result<()> {
             return Err(error);
         }
     }
-    let mut failures = Vec::new();
-    let mut completed_benchmarks = HashSet::new();
-    for producer in selected {
-        let mut producer_options = options.clone();
-        if !producer.benchmarks.is_empty()
-            && producer
-                .benchmarks
-                .iter()
-                .all(|benchmark| completed_benchmarks.contains(benchmark))
-        {
-            producer_options.skip_bench = true;
-        }
-        run_report.begin(producer, producer_options.clone())?;
-        eprintln!("Starting {}...", producer.tool);
-        let start = std::time::Instant::now();
-        let result = run_producer(&config, producer, producer_options);
-        let elapsed = start.elapsed();
-        run_report.finish(producer, elapsed, &result)?;
-        eprintln!(
-            "{} finished in {:.2}s ({})",
-            producer.tool,
-            elapsed.as_secs_f64(),
-            if result.is_ok() {
-                "completed"
-            } else {
-                "failed"
-            }
-        );
-        match result {
-            Ok(()) => {
-                if !options.skip_bench {
-                    completed_benchmarks.extend(producer.benchmarks.iter().copied());
-                }
-            }
-            Err(error) => {
-                eprintln!("{} failed: {error:#}", producer.tool);
-                failures.push(format!("{}: {error:#}", producer.tool));
-            }
-        }
-    }
+    let failures = crate::builds::with_run_builds(&config.project_root, || {
+        prebuild(&config, &selected, &options);
+        run_producers(&config, &selected, &options, &mut run_report)
+    })?;
     run_report.complete(failures.is_empty())?;
     if !failures.is_empty() {
         bail!(
@@ -398,6 +374,74 @@ fn measure(args: MeasureArgs) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Builds every probe and bench target the selected producers launch, one
+/// Cargo call per kind, before any of them runs.
+fn prebuild(config: &LensConfig, selected: &[&ProducerSpec], options: &MeasureOptions) {
+    if !config.project_root.is_dir() {
+        return;
+    }
+    let unique = |lists: &mut dyn Iterator<Item = &'static [&'static str]>| {
+        let mut names: Vec<&str> = lists.flatten().copied().collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    };
+    let probes = unique(&mut selected.iter().map(|producer| producer.probes));
+    let benches = if options.skip_bench {
+        Vec::new()
+    } else {
+        unique(&mut selected.iter().map(|producer| producer.benchmarks))
+    };
+    crate::builds::prebuild(&config.project_root, &probes, &benches);
+}
+
+/// Runs the producers in order and returns their failures.
+fn run_producers(
+    config: &LensConfig,
+    selected: &[&ProducerSpec],
+    options: &MeasureOptions,
+    run_report: &mut run_report::RunReport,
+) -> Result<Vec<String>> {
+    let mut failures = Vec::new();
+    let mut completed_benchmarks = HashSet::new();
+    for producer in selected {
+        let mut producer_options = options.clone();
+        // A suite an earlier producer measured successfully is read, not rerun.
+        producer_options.skip_bench |= !producer.benchmarks.is_empty()
+            && producer
+                .benchmarks
+                .iter()
+                .all(|benchmark| completed_benchmarks.contains(benchmark));
+        run_report.begin(producer, producer_options.clone())?;
+        eprintln!("Starting {}...", producer.tool);
+        let start = std::time::Instant::now();
+        let result = run_producer(config, producer, producer_options);
+        let elapsed = start.elapsed();
+        run_report.finish(producer, elapsed, &result)?;
+        let outcome = if result.is_ok() {
+            "completed"
+        } else {
+            "failed"
+        };
+        eprintln!(
+            "{} finished in {:.2}s ({outcome})",
+            producer.tool,
+            elapsed.as_secs_f64()
+        );
+        match result {
+            Ok(()) if !options.skip_bench => {
+                completed_benchmarks.extend(producer.benchmarks.iter().copied())
+            }
+            Ok(()) => {}
+            Err(error) => {
+                eprintln!("{} failed: {error:#}", producer.tool);
+                failures.push(format!("{}: {error:#}", producer.tool));
+            }
+        }
+    }
+    Ok(failures)
 }
 
 fn run_producer(

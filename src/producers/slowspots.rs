@@ -10,31 +10,21 @@ use crate::shared;
 use anyhow::Result;
 use serde_json::{json, Value};
 
+/// The Criterion suites behind `slowspots.json`.
+pub(crate) const SUITES: &[&str] = &["search_speed", "frame_budget", "promise_latency"];
+
 pub fn slowspots(config: &LensConfig, options: MeasureOptions) -> Result<()> {
     let probe_failure = run_benchmarks(
         &config.project_root,
         options.skip_bench,
-        &[
-            "cargo",
-            "bench",
-            "--bench",
-            "search_speed",
-            "--bench",
-            "frame_budget",
-            "--bench",
-            "promise_latency",
-        ],
-        "Running benchmarks via cargo bench...",
+        SUITES,
+        "Running the slowspots benchmark executables...",
     );
     if let Some(error) = &probe_failure {
         eprintln!("Benchmarking failed: {error}");
     }
-    let (mut rows, invalid) = collect_benchmarks(
-        &config.project_root,
-        &["search_speed", "frame_budget", "promise_latency"],
-        |_| true,
-        build_slowspot_row,
-    );
+    let (mut rows, invalid) =
+        collect_benchmarks(&config.project_root, SUITES, |_| true, build_slowspot_row);
     rows.sort_by(|left, right| score_of(right).total_cmp(&score_of(left)));
     let payload = Value::Array(rows);
     shared::write_visibility(

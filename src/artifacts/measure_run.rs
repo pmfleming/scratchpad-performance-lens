@@ -53,6 +53,9 @@ pub struct MeasureRunArtifact {
     /// they add up to `elapsed_seconds`.
     #[serde(default)]
     pub phase_totals: Vec<PhaseTotal>,
+    /// Every executable the run built to launch, as Cargo reported it.
+    #[serde(default)]
+    pub executables: Vec<ExecutableIdentity>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
@@ -85,9 +88,8 @@ pub enum PhaseKind {
     Build,
     /// `cargo metadata` to find the target directory.
     CargoMetadata,
-    /// A `cargo bench` invocation: building and running bench executables
-    /// together.
-    CargoBench,
+    /// SHA-256 of an executable the run launches.
+    ExecutableHash,
     /// One run of a Criterion bench executable, including its fixtures.
     BenchExecutable,
     /// The targeted 50-sample rerun of a near-budget Criterion case.
@@ -164,4 +166,23 @@ pub struct PhaseTotal {
     pub kind: PhaseKind,
     pub count: usize,
     pub exclusive_seconds: f64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutableRole {
+    /// A `cargo build --release` binary target.
+    Probe,
+    /// A `cargo bench --no-run` bench target.
+    Bench,
+}
+
+/// The bytes the run launches: later results are keyed on them.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+pub struct ExecutableIdentity {
+    pub role: ExecutableRole,
+    pub target: String,
+    pub path: String,
+    pub sha256: String,
+    pub length_bytes: u64,
 }

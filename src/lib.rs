@@ -1,5 +1,6 @@
 mod app_package;
 mod artifacts;
+mod builds;
 mod cli;
 mod config;
 mod phases;

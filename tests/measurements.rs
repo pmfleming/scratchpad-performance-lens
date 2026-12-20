@@ -1,29 +1,88 @@
 use serde_json::{json, Value};
 use std::process::Command;
 
+/// The run built its probes in one Cargo call before the producer and
+/// recorded the launched executable's SHA-256 and length.
+fn assert_built_once_and_identified(
+    root: &std::path::Path,
+    destination: &std::path::Path,
+) -> anyhow::Result<()> {
+    let payload: Value = serde_json::from_slice(&std::fs::read(
+        root.join("target/analysis/frame_metrics.json"),
+    )?)?;
+    assert!(
+        std::path::Path::new(payload["meta"]["probe_executable"].as_str().unwrap())
+            .starts_with(destination)
+    );
+    let run: Value = serde_json::from_slice(&std::fs::read(
+        root.join("target/analysis/measure_run.json"),
+    )?)?;
+    let builds: Vec<_> = run["phases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|span| span["kind"] == "build")
+        .collect();
+    // The batch names a probe the fixture lacks, so each probe is retried alone.
+    assert!(builds[0]["label"]
+        .as_str()
+        .unwrap()
+        .contains("--bin frame_metrics --bin realistic_frame_metrics"));
+    assert_eq!(builds[0]["outcome"], "failed");
+    assert!(builds.iter().any(|span| span["outcome"] == "ok"
+        && span["cargo_targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|target| target["name"] == "frame_metrics" && target["fresh"].is_boolean())));
+    let producer_builds = run["producers"][0]["phases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|span| span["kind"] == "build")
+        .count();
+    assert_eq!(producer_builds, 0, "the producer must not call Cargo again");
+    let executables = run["executables"].as_array().unwrap();
+    assert_eq!(executables.len(), 1);
+    let probe = &executables[0];
+    assert_eq!(probe["target"], "frame_metrics");
+    assert_eq!(probe["role"], "probe");
+    assert_eq!(probe["sha256"].as_str().unwrap().len(), 64);
+    let path = std::path::Path::new(probe["path"].as_str().unwrap());
+    assert!(path.starts_with(destination));
+    assert_eq!(probe["length_bytes"], std::fs::metadata(path)?.len());
+    Ok(())
+}
+
+/// A crate at `root` with one frame probe, a stale `target/release` binary
+/// that must never run, and the relocated target directory it returns.
+fn frame_probe_crate(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    std::fs::create_dir_all(root.join("src/bin"))?;
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='0.1.0'\nedition='2021'\n",
+    )?;
+    let report = json!({"meta":{},"scenarios":[{"scenario_id":"test", "frame_count":10,
+        "p95_ms":1,"p99_ms":2,"budget_ms":8,"p99_budget_ms":12}]})
+    .to_string();
+    std::fs::write(
+        root.join("src/bin/frame_metrics.rs"),
+        format!("fn main() {{ print!(\"{{}}\", {report:?}); }}"),
+    )?;
+    std::fs::create_dir_all(root.join("target/release"))?;
+    std::fs::write(
+        root.join("target/release/frame_metrics"),
+        "must never execute stale binary",
+    )?;
+    Ok(root.join("relocated-build"))
+}
+
 #[test]
 fn probes_use_cargo_executables_with_environment_or_configured_target_directories(
 ) -> anyhow::Result<()> {
     for via_environment in [true, false] {
         let root = tempfile::tempdir()?;
-        std::fs::create_dir_all(root.path().join("src/bin"))?;
-        std::fs::write(
-            root.path().join("Cargo.toml"),
-            "[package]\nname='fixture'\nversion='0.1.0'\nedition='2021'\n",
-        )?;
-        let report = json!({"meta":{},"scenarios":[{"scenario_id":"test", "frame_count":10,
-            "p95_ms":1,"p99_ms":2,"budget_ms":8,"p99_budget_ms":12}]})
-        .to_string();
-        std::fs::write(
-            root.path().join("src/bin/frame_metrics.rs"),
-            format!("fn main() {{ print!(\"{{}}\", {report:?}); }}"),
-        )?;
-        let destination = root.path().join("relocated-build");
-        std::fs::create_dir_all(root.path().join("target/release"))?;
-        std::fs::write(
-            root.path().join("target/release/frame_metrics"),
-            "must never execute stale binary",
-        )?;
+        let destination = frame_probe_crate(root.path())?;
         let mut command = Command::new(env!("CARGO_BIN_EXE_splens"));
         command
             .args(["measure", "frame-metrics"])
@@ -44,13 +103,7 @@ fn probes_use_cargo_executables_with_environment_or_configured_target_directorie
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let payload: Value = serde_json::from_slice(&std::fs::read(
-            root.path().join("target/analysis/frame_metrics.json"),
-        )?)?;
-        assert!(
-            std::path::Path::new(payload["meta"]["probe_executable"].as_str().unwrap())
-                .starts_with(&destination)
-        );
+        assert_built_once_and_identified(root.path(), &destination)?;
         if via_environment {
             exercise_event_probes(root.path(), &destination)?;
         }

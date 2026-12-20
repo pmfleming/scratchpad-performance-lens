@@ -6,10 +6,13 @@ use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+mod execute;
+use execute::fresh_estimate_paths;
+
 pub(in crate::producers) fn run_benchmarks(
     project_root: &Path,
     skip: bool,
-    cargo_args: &[&str],
+    suites: &[&str],
     label: &str,
 ) -> Option<String> {
     if !project_root.is_dir() {
@@ -20,118 +23,23 @@ pub(in crate::producers) fn run_benchmarks(
         return None;
     }
     let started = provenance::timestamp();
-    let suites = suite_names(cargo_args);
     // Invalidate prior run manifests before executing: partial/failing reruns cannot reuse them.
     let directory = criterion_dir(project_root);
-    for suite in &suites {
+    for suite in suites {
         let _ = std::fs::remove_file(directory.join(format!("splens-{suite}.json")));
     }
-    crate::phases::timed_result(PhaseKind::CargoBench, cargo_args.join(" "), || {
-        shared::run_progress_command(project_root, cargo_args, label)
-    })
-    .and_then(|()| {
-        repeat_borderline(project_root, &suites, started)?;
-        record_run(
-            project_root,
-            &suites,
-            started,
-            provenance::context(project_root),
-        )
-    })
-    .err()
-    .map(|error| error.to_string())
-}
-
-/// A fresh Criterion case whose mean lies within 10% of its budget.
-struct NearBudget {
-    suite: String,
-    name: String,
-    estimates: Value,
-}
-
-fn repeat_borderline(root: &Path, suites: &[&str], started: f64) -> Result<()> {
-    let directory = criterion_dir(root);
-    for case in near_budget_cases(root, suites, started)? {
-        let archive = directory.join(format!(
-            "splens-near-budget-{:.9}-{}.json",
-            started,
-            crate::provenance::fingerprint(case.name.as_bytes())
-        ));
-        std::fs::write(
-            &archive,
-            serde_json::to_vec_pretty(&json!({"name":case.name,"first_estimates":case.estimates}))?,
-        )?;
-        crate::phases::timed_result(PhaseKind::NearBudgetRepeat, case.name.as_str(), || {
-            shared::run_progress_command(
-                root,
-                &[
-                    "cargo",
-                    "bench",
-                    "--bench",
-                    &case.suite,
-                    "--",
-                    &case.name,
-                    "--sample-size",
-                    "50",
-                ],
-                "Repeating borderline benchmark with 50 samples",
+    execute::run_suites(project_root, suites, &[], label)
+        .and_then(|()| {
+            execute::repeat_borderline(project_root, suites, started)?;
+            record_run(
+                project_root,
+                suites,
+                started,
+                provenance::context(project_root),
             )
-        })?;
-    }
-    Ok(())
-}
-
-fn near_budget_cases(root: &Path, suites: &[&str], started: f64) -> Result<Vec<NearBudget>> {
-    let metadata = shared::load_benchmark_metadata(root);
-    let manifest: Value = std::fs::read(root.join("benches/measurement_manifest.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let directory = criterion_dir(root);
-    let mut cases = Vec::new();
-    for path in fresh_estimate_paths(&directory, started)? {
-        let Some(name) = shared::benchmark_name_from_estimate_path(&directory, &path) else {
-            continue;
-        };
-        let Some(limit) = metadata
-            .get(shared::benchmark_key(&name))
-            .and_then(shared::authoritative_threshold_ms)
-            .filter(|v| *v > 0.0)
-        else {
-            continue;
-        };
-        let estimates: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
-        let near = estimates["mean"]["point_estimate"]
-            .as_f64()
-            .is_some_and(|ns| (0.9..=1.1).contains(&(ns / 1e6 / limit)));
-        let suite = suites
-            .iter()
-            .find(|suite| manifest["suites"][**suite][shared::benchmark_key(&name)].is_array());
-        if let Some(suite) = suite.filter(|_| near) {
-            cases.push(NearBudget {
-                suite: (*suite).to_owned(),
-                name,
-                estimates,
-            });
-        }
-    }
-    Ok(cases)
-}
-
-/// Estimate files Criterion wrote at or after `started`.
-fn fresh_estimate_paths(directory: &Path, started: f64) -> Result<Vec<PathBuf>> {
-    let mut fresh = Vec::new();
-    for path in shared::criterion_estimate_paths(directory) {
-        let modified = path
-            .metadata()?
-            .modified()?
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs_f64();
-        if modified >= started {
-            fresh.push(path);
-        }
-    }
-    Ok(fresh)
+        })
+        .err()
+        .map(|error| error.to_string())
 }
 
 fn criterion_dir(project_root: &Path) -> PathBuf {
@@ -232,13 +140,6 @@ pub(in crate::producers) fn annotate_measurement(row: &mut Value, estimates: &Va
     row["threshold_source"] = json!(meta["threshold_source"]);
     row["metadata_source"] = json!(meta["metadata_source"]);
     row["stale_budget_risk"] = json!(meta["stale_budget_risk"].as_bool().unwrap_or(false));
-}
-
-fn suite_names<'a>(args: &'a [&'a str]) -> Vec<&'a str> {
-    args.windows(2)
-        .filter(|pair| pair[0] == "--bench")
-        .map(|pair| pair[1])
-        .collect()
 }
 
 fn measurement_name(group: &str, parameter: &Value) -> String {
@@ -448,17 +349,30 @@ mod tests {
         let directory = super::criterion_dir(root.path());
         let path = directory.join("custom/32/new/estimates.json");
         std::fs::create_dir_all(path.parent().unwrap())?;
-        let script = format!("printf after > Cargo.lock; printf '%s' '{{\"mean\":{{\"point_estimate\":10}},\"median\":{{\"point_estimate\":10}},\"std_dev\":{{\"point_estimate\":0}}}}' > '{}'", path.display());
+        // A stand-in bench executable: it changes a tracked input, writes an
+        // estimate and records how it was launched.
+        let launched = root.path().join("target/launched");
+        let script = format!("#!/bin/sh\nprintf after > Cargo.lock\nprintf '%s' '{{\"mean\":{{\"point_estimate\":10}},\"median\":{{\"point_estimate\":10}},\"std_dev\":{{\"point_estimate\":0}}}}' > '{}'\necho \"$*|$CRITERION_HOME|$(pwd -P)\" >> '{}'\n", path.display(), launched.display());
+        let executable = root.path().join("target/fixture-bench");
+        std::fs::write(&executable, script)?;
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755))?;
         let before = provenance::context(root.path());
-        let failure = provenance::with_run_snapshot(root.path(), || {
-            super::run_benchmarks(
-                root.path(),
-                false,
-                &["sh", "-c", &script, "--bench", "fixture"],
-                "fixture benchmark",
-            )
+        let failure = crate::builds::with_run_builds(root.path(), || {
+            crate::builds::register_bench(root.path(), "fixture", executable.clone());
+            provenance::with_run_snapshot(root.path(), || {
+                super::run_benchmarks(root.path(), false, &["fixture"], "fixture benchmark")
+            })
         });
         assert_eq!(failure, None);
+        assert_eq!(
+            std::fs::read_to_string(&launched)?.trim(),
+            format!(
+                "--bench|{}|{}",
+                directory.display(),
+                root.path().canonicalize()?.display()
+            )
+        );
         let manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(directory.join("splens-fixture.json"))?)?;
         assert_ne!(manifest["context"], before);

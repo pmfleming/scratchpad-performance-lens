@@ -372,6 +372,10 @@ remain nonzero as usual.
 running `search_speed` twice after a successful producer. Pass `--skip-bench`
 to read existing, provenance-validated Criterion output only. It does not skip
 standalone probes such as `search-workflows`, capacity, resources, or frames.
+Before its first producer, `measure` builds every probe it will launch with one
+`cargo build --release` and every bench target with one `cargo bench --no-run`,
+takes the executables from Cargo's messages, records their SHA-256 and length
+in `measure_run.json`, and runs the bench executables directly.
 `--fail-on-slow` applies only to slowspots/search, and `--index-only` applies
 only to flamegraphs; the CLI rejects either flag when no selected producer can
 use it.

@@ -55,6 +55,18 @@ Cargo target directory in `splens-probes`, including failed NDJSON executions.
 Cargo-reported executable paths are used; guessed `target/release` executables
 are never launched after a build.
 
+A `measure` invocation builds once, before its first producer: one
+`cargo build --release` for every probe the selected producers launch and one
+`cargo bench --no-run` for every Criterion suite they run, both with
+`--message-format`. Cargo remains the judge of freshness; there is no
+"binaries are current" shortcut. A failed batch is retried target by target so
+that one broken target fails only the producers that need it. Bench executables
+are then run directly with `--bench` and the same filter arguments `cargo bench`
+passed, in Cargo's order (by target name), from the project root, with
+`CRITERION_HOME` set to the Criterion directory the lens reads. The SHA-256
+and length of every executable the run launches are recorded in
+`measure_run.json` under `executables`.
+
 ## Statistical contracts
 
 ### Criterion

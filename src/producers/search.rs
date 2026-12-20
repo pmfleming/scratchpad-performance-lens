@@ -13,8 +13,8 @@ pub fn search_speed(config: &LensConfig, options: MeasureOptions) -> Result<()> 
     let probe_failure = run_benchmarks(
         &config.project_root,
         options.skip_bench,
-        &["cargo", "bench", "--bench", "search_speed"],
-        "Running focused search benchmarks via cargo bench...",
+        &["search_speed"],
+        "Running the focused search benchmark executable...",
     );
     if let Some(error) = &probe_failure {
         eprintln!("Search benchmarking failed: {error}");

@@ -386,51 +386,10 @@ fn parse_partial(bytes: &[u8]) -> (Vec<Value>, Option<Value>, Vec<String>) {
     (events, active, errors)
 }
 
+/// The probe executable, from the run's single `cargo build --release` or,
+/// outside a run, from Cargo now.
 pub(in crate::producers) fn build_probe(root: &Path, bin: &str) -> Result<PathBuf> {
-    let span = crate::phases::start(
-        PhaseKind::Build,
-        format!("cargo build --release --bin {bin}"),
-    );
-    let output = shared::run_command(
-        root,
-        &[
-            "cargo",
-            "build",
-            "--release",
-            "--quiet",
-            "--bin",
-            bin,
-            "--message-format=json-render-diagnostics",
-        ],
-    )?;
-    crate::phases::record_build(&span, &output.stdout, output.status.success());
-    if !output.status.success() {
-        bail!("{}", output_text(&output));
-    }
-    executable_from_messages(root, &output.stdout, bin)
-}
-
-fn executable_from_messages(root: &Path, bytes: &[u8], bin: &str) -> Result<PathBuf> {
-    let executable = String::from_utf8_lossy(bytes)
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|message| {
-            message["reason"] == "compiler-artifact"
-                && message["target"]["name"] == bin
-                && message["target"]["kind"]
-                    .as_array()
-                    .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
-        })
-        .filter_map(|message| message["executable"].as_str().map(PathBuf::from))
-        .next_back()
-        .context(
-            "Cargo reported no executable for the requested probe; refusing a guessed/stale binary",
-        )?;
-    Ok(if executable.is_absolute() {
-        executable
-    } else {
-        root.join(executable)
-    })
+    crate::builds::probe(root, bin)
 }
 
 fn valid_event(event: &Value) -> bool {
@@ -491,17 +450,6 @@ mod tests {
             manifest["resource_budgets"]["cold"]["min_independent_launches"] = invalid;
             assert!(super::minimum_launches(&manifest, "resource_probe", "cold").is_err());
         }
-    }
-    #[test]
-    fn executable_path_comes_from_matching_cargo_artifact_not_default_target() {
-        let root = std::path::Path::new("/workspace");
-        let messages = br#"{"reason":"compiler-artifact","target":{"name":"other","kind":["bin"]},"executable":"/wrong"}
-{"reason":"compiler-artifact","target":{"name":"probe","kind":["bin"]},"executable":"custom-build/triple/release/probe"}"#;
-        assert_eq!(
-            super::executable_from_messages(root, messages, "probe").unwrap(),
-            root.join("custom-build/triple/release/probe")
-        );
-        assert!(super::executable_from_messages(root, b"", "probe").is_err());
     }
     #[test]
     fn shared_launch_budgets_and_partial_output_stay_scenario_specific() {

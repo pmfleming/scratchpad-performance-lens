@@ -67,6 +67,9 @@ impl RunReport {
         result: &Result<()>,
     ) -> Result<()> {
         let spans = phases::take_closed();
+        self.payload
+            .executables
+            .extend(crate::builds::take_identities());
         let row = self.row(producer);
         row.status = if result.is_ok() {
             ProducerStatus::Completed
@@ -113,9 +116,13 @@ impl RunReport {
         self.complete(false)
     }
 
-    /// Spans closed outside any producer belong to the run.
+    /// Spans closed outside any producer belong to the run, as do the
+    /// executables built for it.
     fn claim_run_phases(&mut self) {
         self.payload.phases.extend(phases::take_closed());
+        self.payload
+            .executables
+            .extend(crate::builds::take_identities());
     }
 
     fn row(&mut self, producer: &ProducerSpec) -> &mut ProducerRun {
