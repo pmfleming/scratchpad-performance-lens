@@ -12,6 +12,8 @@
 //! (coordinates across passes), [`store`] (the run's rows), [`report`]
 //! (its outputs) and [`rates`] (how often it is wrong on this machine).
 pub(crate) mod band;
+pub(crate) mod develop;
+pub(crate) mod frames;
 
 pub(crate) mod history;
 pub(crate) mod judge;
@@ -97,4 +99,28 @@ pub(crate) fn exit(code: i32) -> anyhow::Result<()> {
             message: String::new(),
         })),
     }
+}
+
+/// The fast-screen flags of `measure frames` and `ab`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Flags {
+    pub(crate) screen_only: bool,
+    pub(crate) band_floors: Vec<String>,
+    /// Seconds to wait for a quiet machine before a timed launch.
+    pub(crate) quiet_wait: u64,
+}
+
+/// The exit status an error of a child run stands for.
+pub(crate) fn exit_code(error: &anyhow::Error) -> i32 {
+    error
+        .downcast_ref::<crate::cli::scope::ExitStatus>()
+        .map_or(1, |status| status.code)
+}
+
+/// `--require-full` on a fast screen: exit 4, before anything is built.
+pub(crate) fn refuse_full() -> anyhow::Error {
+    anyhow::Error::new(crate::cli::scope::ExitStatus {
+        code: 4,
+        message: "--require-full: a fast screen is never a full run; nothing was measured".into(),
+    })
 }

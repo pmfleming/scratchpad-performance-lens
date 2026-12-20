@@ -22,12 +22,7 @@ pub(crate) fn full_plan_digest(config: &LensConfig, tool: &str) -> Result<String
 }
 
 pub(super) fn measure(args: MeasureArgs) -> Result<()> {
-    if args.fast.fast {
-        if args.tool == "frames" {
-            return Err(crate::selection::usage(
-                "--fast screens promise cases; development frame cases are measured once already (measure frames)",
-            ));
-        }
+    if args.fast.fast && args.tool != "frames" {
         return super::fast::measure(&args);
     }
     if args.tool == "frames" {
@@ -38,6 +33,11 @@ pub(super) fn measure(args: MeasureArgs) -> Result<()> {
             require_full: args.require_full,
             json: false,
             parent_run_id: None,
+            fast: args.fast.fast.then(|| crate::fast::Flags {
+                screen_only: args.fast.screen_only,
+                band_floors: args.fast.band_floors.clone(),
+                quiet_wait: args.fast.quiet_wait,
+            }),
         };
         return crate::frames::measure::measure(&frames, std::env::args().skip(1).collect());
     }

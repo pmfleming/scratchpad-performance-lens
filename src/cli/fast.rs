@@ -21,7 +21,6 @@ use super::{plan, run_store, MeasureArgs, MeasureOptions, ProducerSpec};
 use crate::artifacts::fast_screen::FastScreen;
 use crate::artifacts::measure_run::{LockMode, StoreStatus};
 use crate::artifacts::selection_plan::SelectionRequest;
-use crate::cli::scope::ExitStatus;
 use crate::config::LensConfig;
 use crate::fast::band::Floors;
 use crate::fast::observe::Observation;
@@ -83,11 +82,7 @@ fn measuring(producer: &ProducerSpec) -> bool {
 /// `--require-full` (exit 4), and flags of the normal protocol (exit 2).
 fn refuse(args: &MeasureArgs) -> Result<()> {
     if args.require_full {
-        return Err(anyhow::Error::new(ExitStatus {
-            code: 4,
-            message: "--require-full: a fast screen is never a full run; nothing was measured"
-                .into(),
-        }));
+        return Err(crate::fast::refuse_full());
     }
     let usage = |message: &str| Err(crate::selection::usage(message));
     if !TOOLS.contains(&args.tool.as_str()) {

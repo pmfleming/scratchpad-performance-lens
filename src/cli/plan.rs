@@ -149,6 +149,7 @@ pub(crate) fn run(args: PlanArgs) -> Result<()> {
             require_full: false,
             json: args.json,
             parent_run_id: None,
+            fast: None,
         });
     }
     if args.fast {

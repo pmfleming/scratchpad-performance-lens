@@ -89,6 +89,32 @@ pub(crate) struct LaunchRow<'a> {
     pub(crate) carried_from: Option<&'a str>,
 }
 
+impl<'a> LaunchRow<'a> {
+    /// The row of `launched`, a launch of `executable` at `position`.
+    pub(crate) fn of(
+        run_id: &'a str,
+        ordinal: i64,
+        position: Position,
+        executable: &'a Executable,
+        launched: &Launched,
+    ) -> Self {
+        Self {
+            run_id,
+            ordinal,
+            position,
+            suite: &executable.suite,
+            executable_sha256: &executable.sha256,
+            arguments: serde_json::json!(launched.arguments),
+            started_at: launched.started_at,
+            seconds: launched.seconds,
+            exit_code: launched.exit_code,
+            timed_out: launched.timed_out,
+            windows_honoured: launched.windows_honoured,
+            carried_from: None,
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct ResultRow<'a> {
     run_id: &'a str,

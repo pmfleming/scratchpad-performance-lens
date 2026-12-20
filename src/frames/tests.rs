@@ -30,6 +30,8 @@ impl Project {
         config(project.dir.path(), &root);
         std::fs::create_dir_all(project.path("out")).unwrap();
         std::fs::write(project.path("control.json"), r#"["stable"]"#).unwrap();
+        let quiet = serde_json::json!([crate::frames::testing::quiet()]);
+        std::fs::write(project.path("quiet.json"), quiet.to_string()).unwrap();
         project
     }
 
@@ -60,6 +62,7 @@ impl Project {
             .env("XDG_STATE_HOME", self.path("state"))
             .env("SPLENS_TEST_MACHINE_IDENTITY", "machine-1")
             .env("SPLENS_TEST_CONTROL", self.path("control.json"))
+            .env("SPLENS_TEST_CONDITIONS", self.path("quiet.json"))
             .env_remove("SPLENS_MACHINE_LOCK")
             .output()
             .unwrap()
@@ -90,6 +93,10 @@ fn child() {
         require_full: order["require_full"].as_bool().unwrap(),
         json: false,
         parent_run_id: None,
+        fast: (order["command"] == "fast").then(|| crate::fast::Flags {
+            quiet_wait: 2,
+            ..crate::fast::Flags::default()
+        }),
     };
     let result = if order["command"] == "plan" {
         plan(&args)
@@ -213,4 +220,58 @@ fn plan_frames_prints_what_each_glob_matched_and_times_nothing() {
     );
     assert!(text.contains("partial run, 2 of 5"), "{text}");
     assert!(!project.path("perf.db").exists(), "a plan writes no run");
+}
+
+#[test]
+fn a_fast_frames_screen_measures_once_and_repeats_only_the_unexpected() {
+    let project = Project::new();
+    let all = Request::default();
+    expect(project.run("fast", &all, true), 4, "--require-full");
+    let first = expect(project.run("fast", &all, false), 0, "first screen");
+    let text = String::from_utf8_lossy(&first.stdout);
+    assert!(text.contains("FAST SCREEN | frames | 5 selected"), "{text}");
+    let root = std::fs::metadata(project.path("out/frame_cases.json"));
+    assert!(root.is_err(), "the root is never written");
+    let store = project.store();
+    assert_eq!(
+        texts(
+            &store,
+            "SELECT COUNT(*) FROM fast_reference WHERE origin = 'fast'"
+        ),
+        ["10"],
+        "a median and a status per case, provisional"
+    );
+    assert_eq!(
+        texts(&store, "SELECT COUNT(*) FROM frame_launch"),
+        ["2"],
+        "one launch per suite"
+    );
+    // One case twice as slow: repeated alone, changed; the others not again.
+    let slow = [
+        Case(CASES[0].0, 1000.0, 2.0, 0.01),
+        CASES[1].clone(),
+        CASES[2].clone(),
+    ];
+    bench_named(&project.path("project"), "editor_frames", &slow, None);
+    let second = expect(project.run("fast", &all, false), 1, "a slower case");
+    let text = String::from_utf8_lossy(&second.stdout);
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("changed") && l.contains(CASES[0].0)),
+        "{text}"
+    );
+    let store = project.store();
+    let repeated = texts(
+        &store,
+        "SELECT COUNT(*) FROM frame_launch l JOIN fast_run f ON f.run_id = l.run_id WHERE l.round = 1",
+    );
+    assert_eq!(repeated, ["1"], "one repeat launch, of the one suite");
+    assert_eq!(
+        texts(
+            &store,
+            "SELECT COUNT(*) FROM run WHERE parent_run_id IS NOT NULL"
+        ),
+        ["1"],
+        "its full check ran as a linked normal frames run"
+    );
 }

@@ -182,3 +182,42 @@ pub(crate) fn write(
     std::fs::write(directory.join("fast-screen.md"), &markdown)?;
     Ok((json, markdown))
 }
+
+/// Ends a development screen (`measure frames --fast`, `ab --fast`): its
+/// artifact written and stored with its rows, the run finished in the
+/// store, its summary and last line printed; its exit status.
+pub(crate) fn end_development(
+    store: &crate::store::Store,
+    directory: &std::path::Path,
+    screen: Screened<'_>,
+) -> anyhow::Result<()> {
+    let run_id = screen.meta.run_id;
+    let artifact = artifact(screen.meta, screen.outcome, screen.rows, screen.full_check);
+    let (json, markdown) = write(directory, &artifact)?;
+    let observations = observation_rows(screen.outcome, run_id);
+    store.transaction(|store| {
+        crate::store::record::file(store, run_id, "fast-screen.json", "artifact", &json)?;
+        let bytes = markdown.as_bytes();
+        crate::store::record::file(store, run_id, "fast-screen.md", "artifact", bytes)?;
+        super::store::finish(store, &observations, &artifact.rows, run_id)
+    })?;
+    let status = if artifact.status.exit_code == 0 {
+        "completed"
+    } else {
+        "failed"
+    };
+    let error = artifact.status.reasons.first().cloned();
+    crate::frames::store::finish(store, run_id, status, error);
+    print!("{}", report::text(&artifact));
+    println!("Run directory: {}", directory.display());
+    println!("{}", artifact.last_line);
+    super::exit(artifact.status.exit_code)
+}
+
+/// A screen as it ends.
+pub(crate) struct Screened<'a> {
+    pub(crate) meta: Meta<'a>,
+    pub(crate) outcome: &'a Outcome,
+    pub(crate) rows: Vec<FastRow>,
+    pub(crate) full_check: Option<FullCheck>,
+}

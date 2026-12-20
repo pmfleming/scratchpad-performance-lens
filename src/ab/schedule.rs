@@ -15,6 +15,12 @@ pub(crate) struct Block {
 }
 
 impl Block {
+    /// A launch's directory name: block, `tag` (round or pass, attempt),
+    /// position and side.
+    pub(crate) fn label(&self, tag: &str, position: usize, side: &str) -> String {
+        format!("b{:03}-{tag}/{position}-{side}", self.index)
+    }
+
     pub(crate) fn ids(&self) -> Vec<String> {
         self.cases.iter().map(|case| case.id.clone()).collect()
     }

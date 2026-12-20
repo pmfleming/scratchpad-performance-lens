@@ -102,6 +102,16 @@ pub(crate) fn load(store: &Store, run: &str, now: &Identity<'_>) -> Result<Carry
             "--resume {run}: that run is still running (its process is alive)"
         )));
     }
+    let fast = store.has_table("fast_run")
+        && store.integer(
+            "SELECT COUNT(*) FROM fast_run WHERE run_id = ?1",
+            vec![Sql::Text(run.to_owned())],
+        )? > 0;
+    if fast {
+        return Err(usage(format!(
+            "--resume {run}: a fast screen is not resumed; run it again"
+        )));
+    }
     let mut carry = Carry {
         from: run.to_owned(),
         ..Carry::default()

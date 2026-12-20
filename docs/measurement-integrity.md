@@ -694,6 +694,23 @@ run, a reference or an A/B threshold reads it.
   references in `fast_reference`. Its launches are not stored as `launch` rows,
   so no history read for a promise run, a plan's expected minutes or a control
   sees them.
+- **Development frame cases and A/B.** `measure frames --fast` launches each
+  suite's selected cases once asking for 1 s + 2 s, one block per suite, and
+  compares each case's median per iteration with its frozen reference
+  (machine identity, protocol `frames:<windows>:median`; a normal frames run
+  gives a provisional one, since frames runs record no machine conditions in
+  the store); unexpected cases run again alone (one launch of their suite);
+  what stays changed runs as a normal `measure frames --case …` child.
+  `ab --fast` runs one seeded AB or BA pair per block (two launches, not
+  four) and compares each case's ratio candidate/base with a band centred on
+  1 (1.15, wider from eight first A-against-A pairs of the case); flagged
+  cases get their pair again in the mirrored order, then an independently
+  drawn one; what stays changed or unresolved gets a fresh full-window ABBA
+  round (`--rounds 1`) as a child A/B run, whose paired verdict confirms
+  (same side), clears (`same`) or is incomparable. If one side used the
+  requested windows and the other did not, the block is rerun with both at
+  the suite's own windows. A fast A/B run is never resumed and never
+  A-against-A history.
 - **How wrong it can be.** For one coordinate with a correct reference, normal
   log errors of spread s and a band of factor k: an unchanged case is repeated
   with probability 2p, p = 1 - Φ(ln k / s), and still called changed with

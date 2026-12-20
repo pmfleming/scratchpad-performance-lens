@@ -74,9 +74,10 @@ pub(crate) fn rates(factor: f64, spread: f64, source: &str) -> ErrorRates {
     }
 }
 
-/// The standard deviation of the first launch pairs' log ratios of every
-/// A-against-A run on `machine` (never a fast run), and how many pairs.
-pub(crate) fn aa_spread(store: &Store, machine: &str) -> Option<(f64, usize)> {
+/// Each case's first A-against-A launch-pair log ratios on `machine`: the
+/// first half of round 0 of every A/B run whose sides used one executable
+/// for the case's suite (never a fast run's pairs).
+pub(crate) fn aa_first_pairs(store: &Store, machine: &str) -> BTreeMap<String, Vec<f64>> {
     let not_fast = if store.has_table("fast_run") {
         "AND NOT EXISTS (SELECT 1 FROM fast_run x WHERE x.run_id = l.run_id)"
     } else {
@@ -89,7 +90,9 @@ pub(crate) fn aa_spread(store: &Store, machine: &str) -> Option<(f64, usize)> {
          WHERE f.purpose = 'ab' AND f.machine_identity = ?1 AND l.round = 0 AND l.attempt = 0 \
          AND l.half = 0 AND l.carried_from IS NULL AND x.status <> 'running' {not_fast}"
     );
-    let rows = store.rows(&sql, vec![Sql::Text(machine.into())]).ok()?;
+    let rows = store
+        .rows(&sql, vec![Sql::Text(machine.into())])
+        .unwrap_or_default();
     let mut sides: BTreeMap<(String, String), [Option<f64>; 2]> = BTreeMap::new();
     for row in &rows {
         let (Some(run), Some(side), Some(case), Some(value), Some(record), Some(suite)) = (
@@ -102,15 +105,26 @@ pub(crate) fn aa_spread(store: &Store, machine: &str) -> Option<(f64, usize)> {
         ) else {
             continue;
         };
-        if !crate::ab::history::same_executable(&record, &suite) {
-            continue;
+        if crate::ab::history::same_executable(&record, &suite) {
+            sides.entry((run, case)).or_default()[usize::from(side == "candidate")] = Some(value);
         }
-        sides.entry((run, case)).or_default()[usize::from(side == "candidate")] = Some(value);
     }
-    let logs: Vec<f64> = sides
-        .values()
-        .filter_map(|[base, candidate]| Some((candidate.as_ref()? / base.as_ref()?).ln()))
-        .filter(|log| log.is_finite())
+    let mut logs: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    for ((_, case), [base, candidate]) in sides {
+        let log = base.zip(candidate).map(|(b, c)| (c / b).ln());
+        if let Some(log) = log.filter(|log| log.is_finite()) {
+            logs.entry(case).or_default().push(log);
+        }
+    }
+    logs
+}
+
+/// The standard deviation of every first A-against-A launch pair's log
+/// ratio on `machine`, and how many pairs.
+pub(crate) fn aa_spread(store: &Store, machine: &str) -> Option<(f64, usize)> {
+    let logs: Vec<f64> = aa_first_pairs(store, machine)
+        .into_values()
+        .flatten()
         .collect();
     (logs.len() >= 2).then(|| (standard_deviation(&logs), logs.len()))
 }

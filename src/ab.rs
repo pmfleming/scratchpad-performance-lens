@@ -9,6 +9,7 @@
 //! resumed. Cases whose interval is neither inside nor outside the
 //! threshold get another round, up to a cap. A development comparison:
 //! never promise evidence.
+mod fast;
 pub(crate) mod history;
 pub(crate) mod quiet;
 mod report;
@@ -96,6 +97,18 @@ pub(crate) struct AbArgs {
     /// Print the comparison as JSON (schema `ab_comparison`).
     #[arg(long)]
     pub(crate) json: bool,
+    /// A fast screen: per block one seeded AB or BA pair; only cases
+    /// outside a band of 1.15 around a ratio of 1 get another pair (order
+    /// mirrored), a third breaks a tie; what stays gets a full-window ABBA
+    /// round. Never promise evidence.
+    #[arg(long, conflicts_with = "resume")]
+    pub(crate) fast: bool,
+    /// With --fast: print the full check's command instead of running it.
+    #[arg(long, requires = "fast")]
+    pub(crate) screen_only: bool,
+    /// With --fast: the band floor, `criterion=1.15` (repeatable).
+    #[arg(long = "band-floor", value_name = "KIND=FACTOR", requires = "fast")]
+    pub(crate) band_floors: Vec<String>,
     /// The fast run whose full check this run is (set by the lens).
     #[arg(skip)]
     pub(crate) parent_run_id: Option<String>,
@@ -125,6 +138,9 @@ impl AbArgs {
 
 /// `splens ab`.
 pub(crate) fn ab(args: &AbArgs) -> anyhow::Result<()> {
+    if args.fast {
+        return fast::run(args, std::env::args().skip(1).collect());
+    }
     run::run(args, std::env::args().skip(1).collect())
 }
 

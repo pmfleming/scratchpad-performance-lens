@@ -30,6 +30,8 @@ pub(crate) struct FramesArgs {
     pub(crate) json: bool,
     /// The fast run whose full check this run is.
     pub(crate) parent_run_id: Option<String>,
+    /// A fast screen (`measure frames --fast`) with these flags.
+    pub(crate) fast: Option<crate::fast::Flags>,
 }
 
 /// Builds every frame suite of the project once (`cargo bench --no-run`,
@@ -57,7 +59,7 @@ pub(crate) fn build(
 }
 
 /// The project's executables, their lists and the selection.
-fn prepare(
+pub(crate) fn prepare(
     config: &LensConfig,
     request: &Request,
     lock: &mut crate::machine_lock::MeasureLock,
@@ -123,6 +125,9 @@ fn plan_text(listings: &Listings, selection: &Selection, seconds: f64) -> String
 
 /// `splens measure frames`.
 pub(crate) fn measure(args: &FramesArgs, arguments: Vec<String>) -> Result<()> {
+    if let Some(flags) = &args.fast {
+        return crate::fast::frames::measure(args, flags, arguments);
+    }
     let config = LensConfig::load(args.config.as_deref())?;
     let mut lock = crate::machine_lock::MeasureLock::new()?;
     let (executables, listings, selection) = prepare(&config, &args.request, &mut lock)?;
@@ -326,10 +331,10 @@ impl Run<'_> {
     ) -> Result<()> {
         store.transaction(|store| {
             for (ordinal, (executable, launched)) in measured.launches.iter().enumerate() {
-                let row = store::LaunchRow {
-                    run_id: self.run_id,
-                    ordinal: ordinal as i64,
-                    position: store::Position {
+                let row = store::LaunchRow::of(
+                    self.run_id,
+                    ordinal as i64,
+                    store::Position {
                         block: 0,
                         round: 0,
                         attempt: 0,
@@ -337,16 +342,9 @@ impl Run<'_> {
                         position: ordinal as i64,
                         side: "measured",
                     },
-                    suite: &executable.suite,
-                    executable_sha256: &executable.sha256,
-                    arguments: serde_json::json!(launched.arguments),
-                    started_at: launched.started_at,
-                    seconds: launched.seconds,
-                    exit_code: launched.exit_code,
-                    timed_out: launched.timed_out,
-                    windows_honoured: launched.windows_honoured,
-                    carried_from: None,
-                };
+                    executable,
+                    launched,
+                );
                 store::launch(store, &row, executable, launched)?;
             }
             crate::store::record::file(

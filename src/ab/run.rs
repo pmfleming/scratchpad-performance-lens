@@ -54,6 +54,15 @@ pub(super) struct Setup {
 }
 
 impl Setup {
+    /// The base side, or the candidate.
+    pub(super) fn side(&self, base: bool) -> &Side {
+        if base {
+            &self.base
+        } else {
+            &self.candidate
+        }
+    }
+
     pub(super) fn sides_record(&self) -> Value {
         json!({"base": self.base.record(), "candidate": self.candidate.record()})
     }
@@ -69,7 +78,7 @@ impl Setup {
 }
 
 /// Resolves both sides, lists and selects, and plans the blocks.
-fn setup(
+pub(super) fn setup(
     args: &AbArgs,
     database: &Path,
     store: Option<&Store>,
@@ -187,7 +196,7 @@ fn case_seconds(store: Option<&Store>, base: &Side, windows: Windows) -> BTreeMa
 }
 
 /// The run store an A/B command uses.
-fn database(args: &AbArgs) -> Result<PathBuf> {
+pub(super) fn database(args: &AbArgs) -> Result<PathBuf> {
     crate::store::resolve(
         args.database.as_deref(),
         crate::config::database(args.config.as_deref())?.as_deref(),
@@ -271,7 +280,7 @@ pub(super) fn run(args: &AbArgs, arguments: Vec<String>) -> Result<()> {
     report::end(&store, &setup, &runner.directory, &ending)
 }
 
-fn begin(
+pub(super) fn begin(
     store: &Store,
     setup: &Setup,
     args: &AbArgs,
@@ -483,15 +492,8 @@ impl<'a> Runner<'a> {
         let setup: &'a Setup = self.setup;
         let mut launches = Vec::with_capacity(4);
         for (position, (half, is_base)) in order.launches().into_iter().enumerate() {
-            let side = if is_base {
-                &setup.base
-            } else {
-                &setup.candidate
-            };
-            let label = format!(
-                "b{:03}-r{round}-a{attempt}/{position}-{}",
-                block.index, side.label
-            );
+            let side = setup.side(is_base);
+            let label = block.label(&format!("r{round}-a{attempt}"), position, &side.label);
             launches.push((half, side, self.launch(block, side, &label)?));
             if position == 1 {
                 fault(&format!("inside-block:{}:{round}", block.index));
@@ -581,10 +583,10 @@ impl<'a> Runner<'a> {
                 let Some(executable) = side.executable(&committed.block.suite) else {
                     continue;
                 };
-                let row = LaunchRow {
-                    run_id: self.run_id,
-                    ordinal: next,
-                    position: Position {
+                let row = LaunchRow::of(
+                    self.run_id,
+                    next,
+                    Position {
                         block: committed.block.index as i64,
                         round: round as i64,
                         attempt: attempt as i64,
@@ -596,16 +598,9 @@ impl<'a> Runner<'a> {
                             "candidate"
                         },
                     },
-                    suite: &committed.block.suite,
-                    executable_sha256: &executable.sha256,
-                    arguments: json!(launched.arguments),
-                    started_at: launched.started_at,
-                    seconds: launched.seconds,
-                    exit_code: launched.exit_code,
-                    timed_out: launched.timed_out,
-                    windows_honoured: launched.windows_honoured,
-                    carried_from: None,
-                };
+                    executable,
+                    launched,
+                );
                 frame_store::launch(store, &row, executable, launched)?;
                 next += 1;
             }

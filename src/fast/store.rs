@@ -87,7 +87,10 @@ fn decision<'a>(run_id: &'a str, row: &'a FastRow) -> DecisionRow<'a> {
         run_id,
         coordinate: &row.coordinate,
         case_id: &row.case_id,
-        reference_id: reference.map(|r| r.reference_id.as_str()),
+        // An A/B pair's centre is not stored: it has no id.
+        reference_id: reference
+            .map(|r| r.reference_id.as_str())
+            .filter(|id| !id.is_empty()),
         lower: reference.and_then(|r| r.lower),
         upper: reference.and_then(|r| r.upper),
         reason: &row.reason,
@@ -103,4 +106,16 @@ fn decision<'a>(run_id: &'a str, row: &'a FastRow) -> DecisionRow<'a> {
             _ => None,
         }),
     }
+}
+
+/// The newest full check `run_id` started (its `parent_run_id`).
+pub(crate) fn child_run(store: &Store, run_id: &str) -> Option<String> {
+    store
+        .texts(
+            "SELECT run_id FROM run WHERE parent_run_id = ?1 ORDER BY started_at DESC LIMIT 1",
+            vec![turso::Value::Text(run_id.into())],
+        )
+        .ok()?
+        .into_iter()
+        .next()
 }

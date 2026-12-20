@@ -180,6 +180,8 @@ splens plan promises --fast            # what it would run, each case's referenc
 splens measure promises --fast         # every case once; only the unexpected again; then a focused full check
 splens measure promises --fast --screen-only   # the same, printing the full check instead of running it
 splens pin --run RUN                   # make a clean normal run's first observations the references
+splens measure frames --fast           # the editor frame suites once, then only the unexpected cases
+splens ab --fast --base-exe … --candidate-exe …   # one AB or BA pair per block instead of ABBA rounds
 ```
 
 A fast screen measures every selected case once (one process per scenario or

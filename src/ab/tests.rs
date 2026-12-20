@@ -165,6 +165,9 @@ fn child() {
             eprintln!("{error}");
             2
         }
+        Ok(wrap) if wrap.ab.fast => {
+            super::fast::run(&wrap.ab, args).map_or_else(|error| exit_code(&error), |()| 0)
+        }
         Ok(wrap) => super::run::run(&wrap.ab, args).map_or_else(|error| exit_code(&error), |()| 0),
     };
     std::process::exit(code);
@@ -564,4 +567,64 @@ fn sides_given_as_checkouts_or_revisions_are_built_through_cargo() {
         &environment,
     );
     expect(refused, 2, "an unknown revision");
+}
+
+/// The newest fast screen's `fast-screen.json`.
+fn fast_screen(lab: &Lab) -> Value {
+    let run = texts(
+        &lab.store(),
+        "SELECT f.run_id FROM fast_run f JOIN run r ON r.run_id = f.run_id ORDER BY r.started_at DESC LIMIT 1",
+    )
+    .remove(0);
+    let path = lab.path("out/runs").join(run).join("fast-screen.json");
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+#[test]
+fn a_fast_ab_screen_takes_one_pair_per_block_and_checks_what_stays() {
+    let lab = Lab::new();
+    let (a, b) = slowed(&lab, 1, 1.5);
+    // A against A: one pair per block, nothing unexpected.
+    let fast = |base: &Path, candidate: &Path| with(&sides(base, candidate), &["--fast"]);
+    expect(lab.ab(&fast(&a, &a), &[]), 0, "A against A");
+    let screen = fast_screen(&lab);
+    assert_eq!(screen["passes"].as_array().unwrap().len(), 3, "{screen:#}");
+    assert_eq!(screen["counts"]["expected"], 6);
+    assert_eq!(
+        lab.of(
+            screen["run_id"].as_str().unwrap(),
+            "SELECT COUNT(*) FROM frame_launch WHERE run_id = ?"
+        ),
+        ["6"]
+    );
+    // A against B, one case 50% slower: its pair again in the mirrored
+    // order, changed, and a full-window ABBA round of it confirms.
+    expect(lab.ab(&fast(&a, &b), &[]), 1, "a slower case");
+    let screen = fast_screen(&lab);
+    let row = screen["rows"][0].clone();
+    assert_eq!(
+        row["case_id"],
+        format!("development/editor_frames/{}", CASES[1].0),
+        "{screen:#}"
+    );
+    assert_eq!(
+        (row["word"].as_str(), row["side"].as_str()),
+        (Some("changed"), Some("slower"))
+    );
+    assert_eq!(row["child"]["verdict"], "confirms", "{row:#}");
+    let run = screen["run_id"].as_str().unwrap();
+    let child = lab
+        .of(run, "SELECT run_id FROM run WHERE parent_run_id = ?")
+        .remove(0);
+    assert_eq!(
+        lab.of(&child, "SELECT COUNT(*) FROM ab_verdict WHERE run_id = ?"),
+        ["1"],
+        "only the flagged case"
+    );
+    // A fast screen is never resumed.
+    expect(
+        lab.ab(&with(&sides(&a, &b), &["--resume", run]), &[]),
+        2,
+        "resume a fast run",
+    );
 }

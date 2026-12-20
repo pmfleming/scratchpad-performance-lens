@@ -84,10 +84,18 @@ pub(crate) fn thresholds(
 /// A/B run on this machine computed the same way whose two sides used one
 /// executable for the case's suite.
 fn histories(store: &Store, machine_identity: &str) -> Result<BTreeMap<String, History>> {
+    // A fast screen's pairs are not A-against-A history.
+    let not_fast = if store.has_table("fast_run") {
+        "AND NOT EXISTS (SELECT 1 FROM fast_run x WHERE x.run_id = f.run_id) "
+    } else {
+        ""
+    };
     let runs = store.rows(
-        "SELECT f.run_id, f.sides FROM frame_run f JOIN run r ON r.run_id = f.run_id \
-         WHERE f.purpose = 'ab' AND f.machine_identity = ?1 AND f.statistic = ?2 \
-         AND r.status = 'completed' ORDER BY r.started_at",
+        &format!(
+            "SELECT f.run_id, f.sides FROM frame_run f JOIN run r ON r.run_id = f.run_id \
+             WHERE f.purpose = 'ab' AND f.machine_identity = ?1 AND f.statistic = ?2 \
+             AND r.status = 'completed' {not_fast}ORDER BY r.started_at"
+        ),
         vec![
             Sql::Text(machine_identity.to_owned()),
             Sql::Text(stats::METHOD.to_owned()),

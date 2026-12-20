@@ -145,6 +145,8 @@ pub(crate) fn control_quality(
     let mut control = crate::environment::quality(before, after);
     #[cfg(test)]
     if let Some(status) = testing::next("SPLENS_TEST_CONTROL") {
+        // A forced reading is the whole verdict: no real drift with it.
+        control["control_median_ratio"] = serde_json::json!(1.0);
         control["status"] = status;
     }
     control
