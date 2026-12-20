@@ -128,7 +128,7 @@ CREATE TABLE run(
     arguments TEXT NOT NULL,
     selection TEXT NOT NULL,
     purpose TEXT NOT NULL CHECK(purpose IN ('measure', 'reference', 'baseline', 'history')),
-    provenance TEXT NOT NULL CHECK(provenance IN ('recorded', 'asserted_by_import')),
+    provenance TEXT NOT NULL CHECK(provenance IN ('recorded', 'verified_by_import', 'asserted_by_import')),
     parent_run_id TEXT REFERENCES run(run_id),
     import_id TEXT REFERENCES import_batch(import_id),
     host TEXT,
@@ -226,7 +226,7 @@ CREATE TABLE launch(
     started_at REAL,
     elapsed_seconds REAL,
     exit_code INTEGER,
-    timed_out INTEGER NOT NULL,
+    timed_out INTEGER,
     output_path TEXT,
     output_sha256 TEXT,
     output_length INTEGER,
@@ -253,6 +253,7 @@ CREATE TABLE case_result(
     run_id TEXT NOT NULL REFERENCES run(run_id),
     artifact TEXT NOT NULL,
     case_id TEXT NOT NULL,
+    inventory_case TEXT,
     measurement_status TEXT,
     budget_status TEXT,
     sample_count INTEGER,
@@ -273,7 +274,9 @@ CREATE TABLE summary(
 ) STRICT;
 
 -- The samples behind a case: probe repetitions and Criterion's batches
--- (never single frame times; frame artifacts keep quantiles).
+-- (never single frame times; frame artifacts keep quantiles). `pointer` is a
+-- JSON pointer into the stored artifact (or, for Criterion, the sample file
+-- and index), where the sample's full object is.
 CREATE TABLE sample(
     run_id TEXT NOT NULL,
     artifact TEXT NOT NULL,
@@ -284,8 +287,9 @@ CREATE TABLE sample(
     workload REAL,
     workload_unit TEXT,
     elapsed_ns REAL,
+    iterations REAL,
     status TEXT,
-    payload TEXT NOT NULL,
+    pointer TEXT NOT NULL,
     PRIMARY KEY(run_id, artifact, case_id, ordinal),
     FOREIGN KEY(run_id, artifact, case_id) REFERENCES case_result(run_id, artifact, case_id)
 ) STRICT;
@@ -334,7 +338,7 @@ CREATE TABLE artifact(
 CREATE TABLE import_file(
     import_id TEXT NOT NULL REFERENCES import_batch(import_id),
     path TEXT NOT NULL,
-    sha256 TEXT REFERENCES blob(sha256),
+    sha256 TEXT,
     length INTEGER NOT NULL,
     disposition TEXT NOT NULL CHECK(disposition IN ('run_file', 'launch_output', 'fragment', 'skipped')),
     run_id TEXT REFERENCES run(run_id),
@@ -381,7 +385,7 @@ CREATE INDEX run_by_project ON run(project_id, started_at);
 CREATE INDEX run_by_source ON run(source_id);
 CREATE INDEX run_running_by_host ON run(host) WHERE status = 'running';
 CREATE INDEX run_item_by_case ON run_item(case_id, run_id);
-CREATE INDEX case_result_by_case ON case_result(case_id, run_id);
+CREATE INDEX case_result_by_case ON case_result(inventory_case, run_id);
 CREATE INDEX summary_by_case ON summary(case_id, metric, run_id);
 CREATE INDEX gate_outcome_by_gate ON gate_outcome(gate_id, run_id);
 CREATE INDEX promise_outcome_by_promise ON promise_outcome(promise_id, run_id);

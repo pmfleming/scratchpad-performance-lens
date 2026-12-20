@@ -16,9 +16,17 @@ use turso::{Builder, Connection, Database, IoBackend, Value};
 
 mod check;
 pub(crate) mod cli;
+mod export;
 mod host;
+mod import;
+mod ingest;
+mod inventory;
+mod launch;
+pub(crate) mod project;
+mod record;
 pub(crate) mod schema;
 mod seal;
+pub(crate) mod selection;
 
 /// `PRAGMA application_id` of a performance store ("SPLS").
 pub(crate) const APPLICATION_ID: i64 = 0x5350_4c53;
@@ -365,6 +373,13 @@ fn connect(path: &Path) -> Result<(Database, Connection)> {
 /// A text value, or NULL.
 pub(crate) fn text(value: Option<impl Into<String>>) -> Value {
     value.map_or(Value::Null, |value| Value::Text(value.into()))
+}
+
+/// A finite real value, or NULL.
+pub(crate) fn real(value: Option<f64>) -> Value {
+    value
+        .filter(|value| value.is_finite())
+        .map_or(Value::Null, Value::Real)
 }
 
 #[cfg(test)]

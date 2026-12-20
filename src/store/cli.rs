@@ -30,6 +30,40 @@ enum DbCommand {
     Check,
     /// List runs, newest first.
     Runs(RunsArgs),
+    /// Import an existing result directory, losing nothing and borrowing nothing.
+    Import(ImportArgs),
+    /// Write a run's files, or everything an import read, back out byte for byte.
+    Export(ExportArgs),
+}
+
+#[derive(Debug, Parser)]
+struct ImportArgs {
+    /// The result directory, such as a copy of target/analysis.
+    directory: PathBuf,
+    #[arg(long, value_parser = ["reference", "baseline", "history"])]
+    purpose: String,
+    /// The revision the results were measured at; the inventory is read from
+    /// the project's Git history there.
+    #[arg(long)]
+    revision: Option<String>,
+    #[arg(long)]
+    note: Option<String>,
+    /// Archived probe output (target/splens-probes) to take the run's launches from.
+    #[arg(long)]
+    probe_logs: Option<PathBuf>,
+    /// The process whose launches to take, when no provenance sidecar names it.
+    #[arg(long)]
+    probe_pid: Option<i64>,
+}
+
+#[derive(Debug, Parser)]
+struct ExportArgs {
+    #[arg(long, conflicts_with = "import", required_unless_present = "import")]
+    run: Option<String>,
+    #[arg(long)]
+    import: Option<String>,
+    #[arg(long)]
+    out: PathBuf,
 }
 
 #[derive(Debug, Parser)]
@@ -39,11 +73,9 @@ struct RunsArgs {
 }
 
 pub(crate) fn run(args: DbArgs) -> Result<()> {
-    let configured = match &args.config {
-        Some(path) => LensConfig::load(Some(path))?.database,
-        None => None,
-    };
-    let path = super::resolve(args.database.as_deref(), configured.as_deref())?;
+    let config = LensConfig::load(args.config.as_deref())?;
+    let configured = args.config.as_ref().and(config.database.as_deref());
+    let path = super::resolve(args.database.as_deref(), configured)?;
     match args.command {
         DbCommand::Path => println!("{}", path.display()),
         DbCommand::Init => {
@@ -75,6 +107,54 @@ pub(crate) fn run(args: DbArgs) -> Result<()> {
             );
         }
         DbCommand::Runs(runs) => print_runs(&Store::open_existing(&path)?, runs.limit)?,
+        DbCommand::Import(import) => import_directory(&Store::open(&path)?, &config, import)?,
+        DbCommand::Export(export) => {
+            let store = Store::open_existing(&path)?;
+            let written = match (&export.run, &export.import) {
+                (Some(run), _) => super::export::run(&store, run, &export.out)?,
+                (None, Some(import)) => super::export::import(&store, import, &export.out)?,
+                (None, None) => unreachable!("clap requires one"),
+            };
+            println!("wrote {} files to {}", written.len(), export.out.display());
+        }
+    }
+    Ok(())
+}
+
+fn import_directory(store: &Store, config: &LensConfig, args: ImportArgs) -> Result<()> {
+    let producers = crate::cli::store_producers();
+    let request = super::import::Request {
+        purpose: match args.purpose.as_str() {
+            "reference" => "reference",
+            "baseline" => "baseline",
+            _ => "history",
+        },
+        directory: std::fs::canonicalize(&args.directory)?,
+        revision: args.revision,
+        note: args.note,
+        project_root: config.project_root.clone(),
+        project_name: config.project_name.clone(),
+        probe_logs: args.probe_logs,
+        probe_pid: args.probe_pid,
+        producers: &producers,
+        command: std::env::args().collect(),
+    };
+    match super::import::import(store, &request)? {
+        super::import::Outcome::AlreadyImported { import_id, runs } => println!(
+            "already imported as {import_id} (runs: {}); nothing added",
+            runs.join(", ")
+        ),
+        super::import::Outcome::Imported {
+            import_id,
+            run_id,
+            account,
+        } => {
+            match run_id {
+                Some(run_id) => println!("imported {import_id} as run {run_id}"),
+                None => println!("imported {import_id}: no run record, so fragments only"),
+            }
+            println!("{}", serde_json::to_string_pretty(&account)?);
+        }
     }
     Ok(())
 }

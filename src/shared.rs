@@ -45,6 +45,14 @@ fn builtin_benchmark_metadata() -> Vec<Value> {
 }
 
 pub fn load_benchmark_metadata(project_root: &Path) -> HashMap<String, Value> {
+    benchmark_metadata_from(&|relative| std::fs::read_to_string(project_root.join(relative)).ok())
+}
+
+/// [`load_benchmark_metadata`] with the project's files read by `read`, which
+/// gets a path relative to the project root.
+pub(crate) fn benchmark_metadata_from(
+    read: &dyn Fn(&str) -> Option<String>,
+) -> HashMap<String, Value> {
     let mut metadata = HashMap::new();
     for item in builtin_benchmark_metadata() {
         let Value::Object(mut object) = item else {
@@ -67,8 +75,7 @@ pub fn load_benchmark_metadata(project_root: &Path) -> HashMap<String, Value> {
         "benches/benchmark_targets.json",
         "benches/search_benchmark_targets.json",
     ] {
-        let path = project_root.join(relative);
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Some(text) = read(relative) else {
             continue;
         };
         let Ok(Value::Object(entries)) = serde_json::from_str::<Value>(&text) else {

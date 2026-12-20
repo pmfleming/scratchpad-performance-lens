@@ -110,6 +110,11 @@ static PROMISE_RESOURCES: ProducerSpec = ProducerSpec::new(
 )
 .with_probes(&["resource_probe"]);
 
+/// Every producer as the run store knows it: what it writes and measures.
+pub(crate) fn store_producers() -> Vec<crate::store::selection::Producer> {
+    PRODUCERS.iter().map(ProducerSpec::for_store).collect()
+}
+
 #[derive(Clone, Copy, Debug)]
 struct ProducerSpec {
     tool: &'static str,
@@ -140,6 +145,16 @@ impl ProducerSpec {
             launches_own: false,
             standard_run: true,
             supports_index_only: false,
+        }
+    }
+
+    fn for_store(&self) -> crate::store::selection::Producer {
+        crate::store::selection::Producer {
+            tool: self.tool,
+            artifact: self.artifact,
+            benchmarks: self.benchmarks,
+            probes: self.probes,
+            only: None,
         }
     }
 

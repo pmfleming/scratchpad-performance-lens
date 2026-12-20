@@ -40,8 +40,40 @@ pub use inventory::validate as validate_registry;
 use registry::{probe_classes, promised_scale_payload, review_scenarios, ReviewScenario};
 use serde_json::{json, Value};
 
+/// What each promise rests on, as `(promise, role, kind, key)`: role is
+/// `benchmark`, `capacity`, `resource` or `scale:<target>`, kind is
+/// `benchmark` (a probe measurement key or a Criterion group),
+/// `capacity_budgets` or `resource_budgets`. For the run store's inventory.
+pub(crate) fn registry_references() -> Vec<(&'static str, String, &'static str, &'static str)> {
+    let mut references = Vec::new();
+    for promise in review_scenarios() {
+        let mut add = |role: String, kind, keys: &[&'static str]| {
+            for key in keys {
+                references.push((promise.id, role.clone(), kind, *key));
+            }
+        };
+        add("benchmark".into(), "benchmark", promise.benchmark_keys);
+        add(
+            "capacity".into(),
+            "capacity_budgets",
+            promise.capacity_scenarios,
+        );
+        add(
+            "resource".into(),
+            "resource_budgets",
+            promise.resource_scenarios,
+        );
+        for target in promise.scale_targets {
+            let role = format!("scale:{}", target.id);
+            add(role.clone(), "capacity_budgets", target.capacity_scenarios);
+            add(role, "resource_budgets", target.resource_scenarios);
+        }
+    }
+    references
+}
+
 /// Both coverage and scale dependencies participate in a promise-focused run.
-pub(super) fn required_probe_scenarios(capacity: bool) -> std::collections::BTreeSet<&'static str> {
+pub(crate) fn required_probe_scenarios(capacity: bool) -> std::collections::BTreeSet<&'static str> {
     let mut ids = std::collections::BTreeSet::new();
     for promise in review_scenarios() {
         ids.extend(if capacity {

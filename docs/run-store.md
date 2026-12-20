@@ -1,9 +1,9 @@
 # Run store
 
-`splens` keeps its results in a Turso database as well as in the JSON files
-it has always written. The JSON files stay the source of truth for every
-verdict until the readers move to the store; nothing reads the store to pass
-or fail a promise yet.
+`splens` is moving its results into a Turso database. Today the store holds
+imported result directories; the JSON files `measure` writes stay the source of
+truth for every verdict, and nothing reads the store to pass or fail a promise
+yet.
 
 ## Decisions
 
@@ -59,8 +59,50 @@ All take `--database PATH` and `--config FILE`.
 | `splens db info` | schema steps with checksums, runs by status, row counts |
 | `splens db check` | verifies that every object of the applied steps exists, every finished run's seal, and every stored blob's hash; exits nonzero otherwise |
 | `splens db runs [--limit N]` | lists runs, newest first |
+| `splens db import DIR --purpose P --revision REV [--note TEXT] [--probe-logs DIR] [--probe-pid PID]` | imports a result directory (below); P is `reference`, `baseline` or `history` |
+| `splens db export --run ID --out DIR` | writes every file of a run, and each launch's archived output under `launches/`, byte for byte |
+| `splens db export --import ID --out DIR` | writes every file an import read (all but skipped database files), byte for byte |
 
 `info`, `check` and `runs` never create a store and never change a schema.
+`export` never overwrites a file with other content.
+
+## Importing a result directory
+
+`splens db import` stores every file of a directory whole, with its hash, and
+binds to one run only what can be shown to belong to one invocation. It never
+re-stamps anything: a run's times come from its run record.
+
+- **The run.** The directory's `measure_run.json` defines the invocation. An
+  artifact is bound to it when the record lists its producer and, where the
+  artifact's provenance sidecar survives, the sidecar agrees: its fingerprint
+  matches the file and its start time falls inside that producer's span. The
+  run is `verified_by_import` when every bound artifact has such a sidecar,
+  `asserted_by_import` otherwise (the directory says so, nothing proves it).
+  An imported run is never an accepted baseline.
+- **Fragments.** An artifact no listed producer wrote, a sidecar of a file
+  the run does not bind, and anything in a directory without a run record
+  stay unbound fragments, with the reason (including the invocation and
+  revision their sidecar names, and any run that already holds the same
+  bytes). Provenance is never borrowed: a byte-identical file in another run
+  is noted, not used.
+- **Material.** Other files beside the run record (logs, notes, Criterion
+  copies) are kept with the run as `attachment`, not evidence.
+- **Skipped.** Database files (such as the quality lens's `lens.db`) are not
+  performance data; they are listed but not stored.
+- **Launches.** With `--probe-logs`, the archived probe output of the run's
+  process (the pid its sidecars name, else `--probe-pid`, recorded as
+  asserted) becomes launch and event rows when it started inside the run's
+  time window; other launches of that process stay fragments.
+- **Inventory.** With `--revision`, the inventory is reconstructed from the
+  project's Git history at that revision (`origin = reconstructed_at_import`),
+  with this lens's registry. A `--revision` or `--probe-pid` that contradicts
+  the sidecars is refused.
+- **Idempotent.** An import is keyed by the hash of everything it read; the
+  same content again adds nothing.
+
+The import's account (what became the run, every fragment and why, what was
+skipped) is printed and kept in `import_batch.account`; every file read has an
+`import_file` row.
 
 ## Tables
 

@@ -36,6 +36,11 @@ fn command(root: &Path, program: &str, args: &[&str]) -> Option<String> {
     crate::process::text(Command::new(program).args(args).current_dir(root))
 }
 
+/// The running lens's own executable fingerprint, naming its build.
+pub(crate) fn lens_build() -> Option<&'static str> {
+    executable_fingerprint()
+}
+
 fn executable_fingerprint() -> Option<&'static str> {
     static HASH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     HASH.get_or_init(|| {
