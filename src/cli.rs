@@ -197,6 +197,9 @@ enum Command {
     /// Show what a measure run would select, build and launch, and how long it
     /// should take; nothing is built or measured.
     Plan(plan::PlanArgs),
+    /// Compare two builds on development frame cases, interleaved (ABBA
+    /// blocks); a development comparison, never promise evidence.
+    Ab(crate::ab::AbArgs),
     /// The run store: where every measure run and imported result directory is kept.
     Db(crate::store::cli::DbArgs),
     /// Run a command under the machine lock: exclusive (timing) unless --shared
@@ -334,7 +337,8 @@ pub fn run_cli() -> Result<()> {
             std::process::exit(code)
         }
         Command::Measure(args) => scope::exit_on_status(run::measure(args)),
-        Command::Plan(args) => plan::exit_on_usage(plan::run(args)),
+        Command::Plan(args) => scope::exit_on_status(plan::run(args)),
+        Command::Ab(args) => scope::exit_on_status(crate::ab::ab(&args)),
         Command::Db(args) => crate::store::cli::run(args),
         Command::Catalog(args) => catalog(args),
         Command::Telemetry(args) => telemetry(args),

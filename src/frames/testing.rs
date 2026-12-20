@@ -26,6 +26,11 @@ pub(crate) const CASES: [Case; 3] = [
     Case("editor_frame_typing/markdown_prose_off", 500.0, 1.0, 0.01),
 ];
 
+/// Writes a stand-in `editor_frames` executable into `dir`.
+pub(crate) fn bench(dir: &Path, cases: &[Case], drift: Option<(&Path, f64)>) -> PathBuf {
+    bench_named(dir, "editor_frames", cases, drift)
+}
+
 fn executable(path: &Path, script: &str) {
     std::fs::write(path, script).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();

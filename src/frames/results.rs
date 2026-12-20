@@ -41,6 +41,11 @@ impl CaseResult {
     pub(crate) fn statistic(&self) -> f64 {
         median(&self.per_iteration_ns())
     }
+
+    /// Total measured time, to tell whether the requested window was used.
+    pub(crate) fn measured_seconds(&self) -> f64 {
+        self.times_ns.iter().sum::<f64>() / 1e9
+    }
 }
 
 /// The bench's own report of one case's frames.

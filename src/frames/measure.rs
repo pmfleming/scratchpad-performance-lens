@@ -31,19 +31,25 @@ pub(crate) struct FramesArgs {
 }
 
 /// Builds every frame suite of the project once (`cargo bench --no-run`,
-/// under the shared machine lock) and hashes the executables.
+/// under the shared machine lock) and hashes the executables; Cargo builds
+/// into `target_dir` when one is named.
 pub(crate) fn build(
     root: &Path,
+    target_dir: Option<&Path>,
     lock: &mut crate::machine_lock::MeasureLock,
 ) -> Result<Vec<Executable>> {
     lock.hold(LockMode::Shared, "building the frame suites")?;
-    let built = crate::builds::with_run_builds(root, || {
+    let work = || {
         crate::builds::prebuild(root, &[], &SUITES);
         SUITES
             .iter()
             .map(|suite| Executable::identify(suite, crate::builds::bench(root, suite)?))
             .collect::<Result<Vec<_>>>()
-    });
+    };
+    let built = match target_dir {
+        Some(dir) => crate::builds::with_run_builds_into(root, dir, work),
+        None => crate::builds::with_run_builds(root, work),
+    };
     lock.release();
     built
 }
@@ -54,7 +60,7 @@ fn prepare(
     request: &Request,
     lock: &mut crate::machine_lock::MeasureLock,
 ) -> Result<(Vec<Executable>, Listings, Selection)> {
-    let executables = build(&config.project_root, lock)?;
+    let executables = build(&config.project_root, None, lock)?;
     let listings = listing::list_all(&executables, &config.project_root)?;
     let selection = super::select::resolve(&listings, request)?;
     Ok((executables, listings, selection))

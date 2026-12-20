@@ -97,7 +97,10 @@ impl SelectionArgs {
 }
 
 #[derive(Debug, Parser)]
+#[command(args_conflicts_with_subcommands = true)]
 pub(crate) struct PlanArgs {
+    #[command(subcommand)]
+    ab: Option<PlanCommand>,
     #[arg(default_value = "all", value_parser = super::measure_selection_values())]
     tool: String,
     #[arg(long)]
@@ -117,9 +120,20 @@ pub(crate) struct PlanArgs {
     database: Option<PathBuf>,
 }
 
+/// `splens plan ab …`.
+#[derive(Debug, clap::Subcommand)]
+pub(crate) enum PlanCommand {
+    /// What `splens ab` would run: both sides, the blocks and the expected
+    /// minutes (sides given as sources are built; nothing is timed).
+    Ab(Box<crate::ab::AbArgs>),
+}
+
 /// `splens plan`: resolves the selection and prints the plan. Nothing is
 /// built, launched, measured or written.
 pub(crate) fn run(args: PlanArgs) -> Result<()> {
+    if let Some(PlanCommand::Ab(ab)) = &args.ab {
+        return crate::ab::plan(ab);
+    }
     if args.tool == "frames" {
         return crate::frames::measure::plan(&crate::frames::measure::FramesArgs {
             config: args.config.clone(),

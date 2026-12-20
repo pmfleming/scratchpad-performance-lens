@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 #[derive(Default)]
 struct RunBuilds {
     root: PathBuf,
+    /// Cargo's `--target-dir`, when the caller names one.
+    target_dir: Option<PathBuf>,
     target_directory: Option<PathBuf>,
     built: HashMap<(ExecutableRole, String), Result<PathBuf, String>>,
     identities: Vec<ExecutableIdentity>,
@@ -33,6 +35,20 @@ thread_local! {
 pub(crate) fn with_run_builds<T>(root: &Path, work: impl FnOnce() -> T) -> T {
     let builds = RunBuilds {
         root: root.to_owned(),
+        ..RunBuilds::default()
+    };
+    crate::scoped::with_value(&RUN_BUILDS, builds, work)
+}
+
+/// [`with_run_builds`], with Cargo building into `target_dir`.
+pub(crate) fn with_run_builds_into<T>(
+    root: &Path,
+    target_dir: &Path,
+    work: impl FnOnce() -> T,
+) -> T {
+    let builds = RunBuilds {
+        root: root.to_owned(),
+        target_dir: Some(target_dir.to_owned()),
         ..RunBuilds::default()
     };
     crate::scoped::with_value(&RUN_BUILDS, builds, work)
@@ -157,6 +173,11 @@ fn cargo_build(
         ),
     };
     args.extend(["--quiet", "--message-format=json-render-diagnostics"]);
+    let target_dir = with_registry(root, |builds| builds.target_dir.clone()).flatten();
+    let target_dir = target_dir.map(|dir| dir.display().to_string());
+    if let Some(dir) = &target_dir {
+        args.extend(["--target-dir", dir.as_str()]);
+    }
     for target in targets {
         args.extend([flag, target]);
     }

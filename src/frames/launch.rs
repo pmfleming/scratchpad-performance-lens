@@ -35,12 +35,20 @@ pub(crate) struct Launched {
     /// Requested ids it produced no result for, and ids it produced unasked.
     pub(crate) missing: Vec<String>,
     pub(crate) unexpected: Vec<String>,
-    /// With windows given on the command line: whether the samples'
-    /// measured time shows them used (`None` for the suite's own).
+    /// With given windows: whether the samples' measured time shows them
+    /// used (`None` for the suite's own windows or no result).
     pub(crate) windows_honoured: Option<bool>,
 }
 
 impl Launched {
+    /// Ended normally and produced exactly what was asked.
+    pub(crate) fn complete(&self) -> bool {
+        self.exit_code == Some(0)
+            && !self.timed_out
+            && self.missing.is_empty()
+            && self.unexpected.is_empty()
+    }
+
     /// Why it is not complete.
     pub(crate) fn problem(&self) -> Option<String> {
         if self.timed_out {
@@ -107,7 +115,7 @@ pub(crate) fn run(spec: &Spec<'_>) -> Result<Launched> {
         .cloned()
         .collect();
     Ok(Launched {
-        windows_honoured: None,
+        windows_honoured: honoured(spec.windows, &results),
         arguments,
         started_at,
         seconds,
@@ -117,6 +125,23 @@ pub(crate) fn run(spec: &Spec<'_>) -> Result<Launched> {
         missing,
         unexpected,
     })
+}
+
+/// Whether the measured time of each case is near the requested
+/// measurement window (within half again of it); a suite that sets its
+/// own windows per group measures longer, which Criterion prefers.
+fn honoured(windows: Windows, results: &BTreeMap<String, CaseResult>) -> Option<bool> {
+    let Windows::Given { measurement, .. } = windows else {
+        return None;
+    };
+    if results.is_empty() {
+        return None;
+    }
+    Some(
+        results
+            .values()
+            .all(|case| case.measured_seconds() <= measurement * 1.5),
+    )
 }
 
 #[cfg(test)]

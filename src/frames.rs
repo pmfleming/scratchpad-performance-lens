@@ -78,28 +78,56 @@ impl Executable {
 pub(crate) enum Windows {
     /// The suite's own (no window arguments).
     Suite,
+    /// Warm-up and measurement seconds given on the command line.
+    Given { warm_up: f64, measurement: f64 },
 }
 
 impl Windows {
     /// The arguments that ask for these windows.
     pub(crate) fn arguments(&self) -> Vec<String> {
-        Vec::new()
+        match self {
+            Self::Suite => Vec::new(),
+            Self::Given {
+                warm_up,
+                measurement,
+            } => vec![
+                "--warm-up-time".into(),
+                warm_up.to_string(),
+                "--measurement-time".into(),
+                measurement.to_string(),
+            ],
+        }
     }
 
     /// As the store and the output record them.
     pub(crate) fn describe(&self) -> serde_json::Value {
-        serde_json::json!({"mode": "suite"})
+        match self {
+            Self::Suite => serde_json::json!({"mode": "suite"}),
+            Self::Given {
+                warm_up,
+                measurement,
+            } => serde_json::json!({"mode": "given", "warm_up_seconds": warm_up,
+                "measurement_seconds": measurement}),
+        }
     }
 
     /// Seconds a case is expected to take in one launch when the store has
     /// no history: the windows plus about 1.5 s of fixture set-up and
-    /// analysis (`editor_frames` sets 1 s + 4 s per group; `frame_budget`
-    /// sets none: Criterion's 3 s + 5 s).
+    /// analysis. `editor_frames` sets its windows per group (1 s + 4 s),
+    /// which Criterion prefers to the command line, so it is expected at
+    /// its own; `frame_budget` sets none (Criterion's 3 s + 5 s).
     pub(crate) fn expected_case_seconds(&self, suite: &str) -> f64 {
         const OVERHEAD: f64 = 1.5;
-        match suite {
-            "editor_frames" => 1.0 + 4.0 + OVERHEAD,
-            _ => 3.0 + 5.0 + OVERHEAD,
+        match (self, suite) {
+            (_, "editor_frames") => 1.0 + 4.0 + OVERHEAD,
+            (
+                Self::Given {
+                    warm_up,
+                    measurement,
+                },
+                _,
+            ) => warm_up + measurement + OVERHEAD,
+            (Self::Suite, _) => 3.0 + 5.0 + OVERHEAD,
         }
     }
 }

@@ -488,6 +488,99 @@ never a gate, never a baseline, and nothing a promise review reads.
   from the selection, or the hash control around the launches was noisy;
   2 and 4 as above.
 
+## Interleaved A/B comparisons
+
+`splens ab` compares two builds on development frame cases. It replaces
+running one build's whole suite, then the other's, then both again in the
+reverse order: there, drift between two 15-minute passes is most of what
+the comparison reports. A/B results are development comparisons with the
+same standing as development cases: never promise evidence, a gate or a
+baseline (`run.kind` is always `partial`; the store refuses gate and
+promise outcomes and baselines for the run).
+
+- **Sides.** A checkout directory (built there through Cargo), a revision of
+  the project (built in a detached checkout the lens makes under
+  `--checkouts`, default `checkouts/` beside the store, and reuses; all such
+  checkouts build into one shared target directory; the lens prints what
+  they use on disk and never deletes a checkout), or prebuilt executables
+  (`--base-exe`/`--candidate-exe [SUITE=]PATH`). Executables are identified
+  by their SHA-256. A selected case one side does not list is reported, kept
+  out of the comparison and stored as `missing`; the run then exits 3 unless
+  `--allow-missing`.
+- **Blocks and order.** The compared cases are split, suite by suite in
+  listing order (the order Criterion runs them, the same on both sides),
+  into blocks of about `--block-seconds` (60) of measurement per launch,
+  sized from the store's history of the base executable, else from the
+  windows. Each block runs as one process per side per half round, serially:
+  base and candidate in an order drawn from the recorded seed for that block
+  and round alone (so a resumed run draws the same), then the mirror order:
+  ABBA or BAAB. Fixtures are built inside each process, outside any timed
+  interval, as in every Criterion run.
+- **Windows.** 1 s warm-up and 2 s measurement per case and launch are asked
+  for on the command line; `--full-windows` asks for none (each suite's
+  own). Criterion prefers windows a benchmark group sets itself, and
+  `editor_frames` sets 1 s + 4 s per group, so it is measured at its own
+  windows until Scratchpad moves them to its `criterion_group!` config. The
+  lens checks each launch (`windows_honoured`: the samples' measured time is
+  within half again of the window asked for) and says so; the windows are
+  the same on both sides either way.
+- **Statistic.** Per launch and case, the median over its samples of the time
+  per iteration (robust to one sample a background burst hit, the same on
+  both sides). A half round gives `ln(candidate / base)`; an ABBA round the
+  mean of its two halves, which cancels a drift linear in launch order;
+  rounds combine by the mean of their log ratios. The ratio candidate/base is
+  reported, never a negated percentage. The halves where the base ran first
+  and where the candidate ran first are also reported apart: an order effect
+  shows there, and a case whose two orders differ by more than twice its
+  threshold is listed.
+- **Interval.** A paired percentile bootstrap with a fixed seed per case, as
+  the generic lens pairs launches, resampling at two levels: rounds (when
+  there are two or more), and each launch's samples. Nominal 95%, below
+  nominal for one or two rounds. Variation between processes that the
+  samples do not show enters through the threshold.
+- **Verdict.** `same` when the interval lies inside ±T, `slower` or `faster`
+  when it lies wholly outside, `undecided` otherwise; `failed` for a case
+  without a complete round. T is the larger of 1% and the case's A-against-A
+  spread on this machine (the widest interval bound of any finished run in
+  the store whose two sides used one executable for the suite, with the same
+  machine identity); without such a run, 2%, and the output says so.
+- **Rounds.** Every case gets one round; only `undecided` cases get another,
+  up to `--rounds` (3). The rule reads the interval and the cap, never the
+  point estimate; every round is kept and none is dropped for its result.
+- **Quiet machine.** Before each block attempt the lens reads the machine
+  (`environment::conditions`): CPU pressure `some avg10` above 5%, a
+  one-minute load above half the logical CPUs, a machine with a battery off
+  external power, or a thermal zone above 90 °C is not quiet. I/O pressure
+  is read and recorded with every block but judged only with
+  `--io-pressure-limit PERCENT`: on the laptop this was built on, kernel
+  workers waiting on I/O held it at 50-95% while the disk was about 2% busy,
+  so a default limit would have held every run. It then waits, without the machine lock, saying why once a
+  minute, up to `--quiet-wait` (900 s), and otherwise stops with status 3; the
+  blocks finished so far stay in the store. The reading and limits are kept
+  with each block.
+- **Noise during a block.** The hash control is read before and after each
+  block attempt, under the exclusive lock, which is taken per block and
+  released between blocks. A block whose control was noisy is repeated once;
+  both attempts are kept, the repeat is used. The trigger is the control,
+  never the result. Noisy twice: the repeat is used and the run exits 3.
+- **Store and resume.** A block attempt's four launches, their cases and its
+  row are committed in one transaction when it ends. A run whose process is
+  gone or whose boot differs is marked abandoned on the next open.
+  `--resume RUN` starts a new run with the old run's seed and blocks that
+  copies the old run's committed blocks (marked `carried_from`, keeping the
+  boot they ran in) when both sides' executables, the windows and the machine
+  identity are equal, and runs the rest; otherwise it carries nothing and
+  says why. A block interrupted inside ran again whole. A comparison with a
+  carried block from another boot says that it spans a restart.
+- **Exit status.** 0 no case `slower`; 1 a case `slower` (with any other
+  reason printed); 2 usage; 3 not usable: a side lists a selected case the
+  other does not, a launch failed or produced other cases than asked, a case
+  has no complete round, the control was noisy twice, or the machine did not
+  become quiet.
+- **Recorded.** `runs/<run-id>/ab_comparison.json` (schema `ab_comparison`,
+  printed with `--json`) and the store's `frame_run`, `frame_item`,
+  `frame_launch`, `frame_result`, `ab_block` and `ab_verdict` rows.
+
 ## Machine lock
 
 Timing needs the machine to itself. `splens measure` takes the machine lock

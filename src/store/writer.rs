@@ -474,16 +474,21 @@ fn refresh_files(store: &Store, state: &mut State) -> Result<()> {
     Ok(())
 }
 
-/// A test's way to stop the process at a named point, as a crash would.
-#[cfg(test)]
 fn fault(point: &str) {
-    if std::env::var("SPLENS_TEST_STORE_FAULT").is_ok_and(|wanted| wanted == point) {
+    stop_at("SPLENS_TEST_STORE_FAULT", point);
+}
+
+/// A test's way to stop the process at a named point, as a crash would:
+/// when the environment variable `variable` names `point`.
+#[cfg(test)]
+pub(crate) fn stop_at(variable: &str, point: &str) {
+    if std::env::var(variable).is_ok_and(|wanted| wanted == point) {
         std::process::exit(86);
     }
 }
 
 #[cfg(not(test))]
-fn fault(_point: &str) {}
+pub(crate) fn stop_at(_variable: &str, _point: &str) {}
 
 #[cfg(test)]
 mod tests;

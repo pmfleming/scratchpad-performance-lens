@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use turso::{Builder, Connection, Database, IoBackend, Value};
 
-mod check;
+pub(crate) mod check;
 pub(crate) mod cli;
 mod export;
 pub(crate) mod host;

@@ -192,6 +192,36 @@ directory's root; a partial one writes only `runs/<run-id>/` and ends with
 `PARTIAL: n of m listed cases run`. See
 [Development frame cases](docs/measurement-integrity.md#development-frame-cases).
 
+### Comparing two builds: `splens ab`
+
+```console
+# a stage: the commit before it against the working checkout, on the cases it touches
+splens plan ab --base HEAD~1 --candidate . --case-glob 'editor_frame_table_*'
+splens ab --base HEAD~1 --candidate . --case-glob 'editor_frame_table_*'
+# prebuilt executables ([SUITE=]PATH; Cargo's editor_frames-<hash> names its suite)
+splens ab --base-exe old/editor_frames --base-exe old/frame_budget \
+          --candidate-exe new/editor_frames --candidate-exe new/frame_budget
+splens ab … --resume RUN                # after an interruption: carries the complete blocks
+```
+
+The cases are split into blocks of about a minute of measurement; each block
+runs as one process per side per half round, ABBA or BAAB from a recorded
+seed, serially, each side's launch asking for 1 s + 2 s windows
+(`--full-windows`: the suites' own). Per case it reports the ratio
+candidate/base (the mean of the rounds' log ratios), a paired interval, the
+two orders apart, and a verdict against a threshold T (the larger of 1% and
+the case's A-against-A spread on this machine, else 2%): `same`, `slower`,
+`faster`, or `undecided`, which gets another round up to `--rounds` (3). It
+waits for a quiet machine before each block (CPU pressure, load, power,
+temperature; I/O pressure only with `--io-pressure-limit`) and takes the
+machine lock per block. Exit status: 0 no case slower; 1 a case slower; 2 usage; 3 not usable
+(a case listed by one side only without `--allow-missing`, a failed launch, a
+noisy control twice, a machine that stayed busy). The comparison is in
+`runs/<run-id>/ab_comparison.json` (schema `ab_comparison`; `--json` prints it)
+and the run store. Run an A-against-A comparison (the same build on both
+sides) once on a machine to give it a threshold history. See
+[Interleaved A/B comparisons](docs/measurement-integrity.md#interleaved-ab-comparisons).
+
 ## Precise outcomes and residency diagnostics
 
 The versioned project outcome contract names what finishes, what blocks the user,

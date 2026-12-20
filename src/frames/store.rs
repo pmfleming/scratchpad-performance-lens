@@ -176,6 +176,27 @@ fn items(store: &Store, run_id: &str, items: &[Item]) -> Result<()> {
     Ok(())
 }
 
+/// Marks `cases` missing (listed by one side only); inside the caller's
+/// transaction.
+pub(crate) fn missing(store: &Store, run_id: &str, cases: &[(DevCase, String)]) -> Result<()> {
+    for (case, reason) in cases {
+        insert(
+            store,
+            "frame_item",
+            &ItemRow {
+                run_id,
+                case_id: case.case_id(),
+                suite: &case.suite,
+                criterion_id: &case.id,
+                disposition: "missing",
+                reason,
+            },
+            Conflict::Fail,
+        )?;
+    }
+    Ok(())
+}
+
 /// One launch and every case it produced; inside the caller's transaction.
 pub(crate) fn launch(
     store: &Store,

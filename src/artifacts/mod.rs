@@ -1,3 +1,4 @@
+pub mod ab_comparison;
 pub mod capacity_report;
 pub mod frame_cases;
 pub mod measure_run;
@@ -64,6 +65,12 @@ pub(crate) fn export_schemas(output: &Path) -> Result<()> {
             frame_cases::SCHEMA_FILE,
             "frame_cases.json (splens measure frames)",
             schema::<frame_cases::FrameCasesArtifact>(),
+        ),
+        (
+            ab_comparison::SCHEMA_ID,
+            ab_comparison::SCHEMA_FILE,
+            "runs/<run-id>/ab_comparison.json (splens ab)",
+            schema::<ab_comparison::AbComparisonArtifact>(),
         ),
         (
             selection_plan::SCHEMA_ID,
