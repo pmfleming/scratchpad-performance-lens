@@ -548,6 +548,7 @@ fn run_producers(
 ) -> Result<Vec<String>> {
     let mut failures = Vec::new();
     let mut completed_benchmarks = HashSet::new();
+    let mut timed = false;
     for (ordinal, producer) in selected.iter().enumerate() {
         let mut producer_options = options.clone();
         // A suite an earlier producer measured successfully is read, not rerun.
@@ -556,12 +557,20 @@ fn run_producers(
                 .benchmarks
                 .iter()
                 .all(|benchmark| completed_benchmarks.contains(benchmark));
-        let mode = if producer.launches(&producer_options) {
-            LockMode::Exclusive
+        if producer.launches(&producer_options) {
+            // A timed producer starts on a quiet machine, cooled down
+            // after the builds and after any wait for the lock.
+            let cool = !timed;
+            crate::quiet::hold_quiet(
+                lock,
+                producer.tool,
+                (crate::quiet::wait_limit(), None),
+                cool,
+            )?;
+            timed = true;
         } else {
-            LockMode::Shared
-        };
-        lock.hold(mode, producer.tool)?;
+            lock.hold(LockMode::Shared, producer.tool)?;
+        }
         let result = run_reported(config, producer, producer_options, run_report)?;
         lock.release();
         // Rows go to the store between producers, never while anything is timed.

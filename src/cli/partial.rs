@@ -51,6 +51,7 @@ pub(super) fn outcomes(place: &Place, ended: &Ended<'_>) -> Option<PartialOutcom
         controls: controls(place, store.as_ref()),
         review_error: review.as_ref().err().map(|error| format!("{error:#}")),
         factor_failures: crate::highlight::of_directory(&place.directory, &place.root.project_root),
+        control_drift: crate::quiet::drift(&place.directory, &crate::highlight::ARTIFACTS),
         status: PartialStatus::default(),
     };
     let noisy = review

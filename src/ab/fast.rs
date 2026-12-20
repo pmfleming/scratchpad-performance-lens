@@ -9,7 +9,6 @@ use super::schedule::{self, Block, Order};
 use super::sides::Side;
 use super::AbArgs;
 use crate::artifacts::fast_screen::{ChildResult, FastRow, FullCheck};
-use crate::artifacts::measure_run::LockMode;
 use crate::fast::band::{Band, Floors};
 use crate::fast::develop::{self, Measure, Measured};
 use crate::fast::observe::{Failure, Kind, Observation, STATUS};
@@ -102,6 +101,7 @@ impl Screen<'_> {
             lock,
             next_launch: 0,
             windows: BTreeMap::new(),
+            cooled: false,
         };
         if let Err(error) = develop::screen(
             &mut pairs,
@@ -303,6 +303,8 @@ struct Pairs<'a, 'b> {
     /// Suites switched to their own windows because one side did not use
     /// the requested ones.
     windows: BTreeMap<String, Windows>,
+    /// The first pair has cooled down after the builds.
+    cooled: bool,
 }
 
 impl Pairs<'_, '_> {
@@ -362,8 +364,12 @@ impl Pairs<'_, '_> {
     ) -> Result<([(bool, Launched); 2], serde_json::Value)> {
         let setup = self.screen.setup;
         let base_first = self.base_first(block, pass);
-        crate::fast::quiet(self.lock, Duration::from_secs(self.screen.args.quiet_wait))?;
-        self.lock.hold(LockMode::Exclusive, "ab --fast pair")?;
+        let wait = (
+            Duration::from_secs(self.screen.args.quiet_wait),
+            self.screen.args.io_pressure_limit,
+        );
+        crate::quiet::hold_quiet(self.lock, "ab --fast pair", wait, !self.cooled)?;
+        self.cooled = true;
         let before = crate::environment::control();
         let mut launched = Vec::new();
         for (position, is_base) in [base_first, !base_first].into_iter().enumerate() {

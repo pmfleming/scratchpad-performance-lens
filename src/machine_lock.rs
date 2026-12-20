@@ -194,14 +194,26 @@ impl MeasureLock {
         }
     }
 
+    /// Refuses to time under an inherited shared lock (waiting would never end).
+    pub(crate) fn may_time(&self, purpose: &str) -> Result<()> {
+        if let Some(held) = self
+            .inherited
+            .as_ref()
+            .filter(|held| held.mode == LockMode::Shared)
+        {
+            bail!(
+                "{purpose} must run alone, but this process runs under a shared machine lock ({}); run it under the exclusive lock (`splens lock -- …` or the timing script) or under none",
+                held.holder
+            );
+        }
+        Ok(())
+    }
+
     /// Holds the lock in `mode` for `purpose`, releasing any other mode first.
     pub(crate) fn hold(&mut self, mode: LockMode, purpose: &str) -> Result<()> {
-        if let Some(held) = &self.inherited {
-            if held.mode == LockMode::Shared && mode == LockMode::Exclusive {
-                bail!(
-                    "{purpose} must run alone, but this process runs under a shared machine lock ({}); run it under the exclusive lock (`splens lock -- …` or the timing script) or under none",
-                    held.holder
-                );
+        if self.inherited.is_some() {
+            if mode == LockMode::Exclusive {
+                self.may_time(purpose)?;
             }
             return Ok(());
         }

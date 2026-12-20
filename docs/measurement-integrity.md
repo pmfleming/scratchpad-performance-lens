@@ -743,6 +743,32 @@ run, a reference or an A/B threshold reads it.
   almost always missed and 10% usually is. Instruction counts (a later stage)
   can take the same reference, band, vote and full check with a band near 1.02.
 
+## A quiet machine for every run
+
+Every measuring command (`measure` and its fast screen, `measure frames`,
+`ab`) checks the machine before each timed producer, launch or block, with the
+machine lock released while it waits: CPU pressure (`some avg10`) at most 5%,
+one-minute load at most half the logical CPUs, external power on a machine with
+a battery, every thermal zone at most 90 °C (I/O pressure is recorded and judged
+only with `ab --io-pressure-limit`: kernel workers hold it high on this laptop
+with the disk idle). It says once a minute what it waits for and gives up after
+`--quiet-wait` seconds (default 900) with exit status 3, timing nothing more.
+After the lens's own builds (the first timed producer or block), after any busy
+reading, and after waiting for the machine lock (another process just ran), it
+cools down: the machine must read quiet twice, ten seconds apart. Under an
+inherited shared lock a run refuses to time at once, before any wait.
+`SPLENS_QUIET_CHECK=off` turns the check off for the lens's own integration
+tests (stand-in probes on a machine that is building); every wait then says the
+check is off and the readings record `quiet_check: off`.
+
+The hash control around each timed producer (its median before and after) is
+reported with its size even under the 1.25 that makes a producer noisy: at the
+end of every run ("Hash control around each producer", marking those that moved
+more than 1.10), in each gate row of the review (`control_drift`, and beside the
+verdict in `promise-outcomes.md` from 1.05), and in `partial-outcomes.json` /
+`.md`. A reader of a flipped verdict sees it beside the verdict. Neither the
+1.25 invalidation limit nor any verdict rule changed.
+
 ## Machine lock
 
 Timing needs the machine to itself. `splens measure` takes the machine lock

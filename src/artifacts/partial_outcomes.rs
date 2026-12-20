@@ -29,6 +29,10 @@ pub struct PartialOutcomes {
     /// times their budget or more.
     #[serde(default)]
     pub factor_failures: super::factor_failures::FactorFailures,
+    /// The hash control's drift around each timed producer (larger median
+    /// over smaller), by artifact, whatever its size.
+    #[serde(default)]
+    pub control_drift: std::collections::BTreeMap<String, f64>,
     /// When the review could not be evaluated, why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_error: Option<String>,

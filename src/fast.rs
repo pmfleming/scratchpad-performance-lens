@@ -64,32 +64,6 @@ pub(crate) fn criterion_arguments() -> Vec<String> {
     }
 }
 
-/// How often a wait for a quiet machine reads it again.
-const POLL: std::time::Duration = if cfg!(test) {
-    std::time::Duration::from_millis(50)
-} else {
-    std::time::Duration::from_secs(10)
-};
-
-/// Waits for a quiet machine with the lock released; exit 3 after `wait`.
-pub(crate) fn quiet(
-    lock: &mut crate::machine_lock::MeasureLock,
-    wait: std::time::Duration,
-) -> anyhow::Result<()> {
-    let reading = crate::ab::quiet::wait(wait, POLL, None, &mut || lock.release());
-    if reading.quiet() {
-        return Ok(());
-    }
-    Err(anyhow::Error::new(crate::cli::scope::ExitStatus {
-        code: 3,
-        message: format!(
-            "the machine did not become quiet within {} s ({})",
-            wait.as_secs(),
-            reading.reasons.join(", ")
-        ),
-    }))
-}
-
 /// Ends a screen with `code` (0 is success).
 pub(crate) fn exit(code: i32) -> anyhow::Result<()> {
     match code {

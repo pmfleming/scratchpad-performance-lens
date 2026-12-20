@@ -256,6 +256,7 @@ fn screen(
                 report,
                 lock: &mut lock,
                 quiet_wait: std::time::Duration::from_secs(args.fast.quiet_wait),
+                cooled: false,
                 outcome: Outcome::default(),
             };
             runner.run(&context, writer)?;

@@ -210,7 +210,8 @@ impl Run<'_> {
     /// between two readings of the hash control.
     fn measure(&self, lock: &mut crate::machine_lock::MeasureLock) -> Result<Measured> {
         let selected = self.selection.selected();
-        lock.hold(LockMode::Exclusive, "measure frames")?;
+        let wait = (crate::quiet::wait_limit(), None);
+        crate::quiet::hold_quiet(lock, "measure frames", wait, true)?;
         let before = crate::environment::control();
         let mut launches = Vec::new();
         for executable in self.executables {

@@ -16,6 +16,7 @@ fn run_locking_in(bin: &str, root: &Path, args: &[&str], directory: &Path) -> Ou
         .env("XDG_RUNTIME_DIR", directory)
         // A run store of its own: a test never touches the default one.
         .env("XDG_STATE_HOME", directory.join("state"))
+        .env("SPLENS_QUIET_CHECK", "off")
         .env_remove("SPLENS_MACHINE_LOCK")
         .output()
         .expect("lens should run")

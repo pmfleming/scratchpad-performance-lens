@@ -11,7 +11,7 @@
 //! never promise evidence.
 mod fast;
 pub(crate) mod history;
-pub(crate) mod quiet;
+
 mod report;
 mod resume;
 mod run;

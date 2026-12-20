@@ -4,7 +4,6 @@
 //! wrote, read back as observations.
 use super::{cases_request, of_cases, options, Prepared};
 use crate::artifacts::fast_screen::{FastPass, Quarantine};
-use crate::artifacts::measure_run::LockMode;
 use crate::cli::run_report::RunReport;
 use crate::cli::{plan, ProducerSpec};
 use crate::fast::observe::{self, Observation};
@@ -32,6 +31,8 @@ pub(super) struct Runner<'a> {
     pub(super) report: &'a mut RunReport,
     pub(super) lock: &'a mut MeasureLock,
     pub(super) quiet_wait: Duration,
+    /// The first timed launch has cooled down after the build.
+    pub(super) cooled: bool,
     pub(super) outcome: Outcome,
 }
 
@@ -130,8 +131,9 @@ impl Runner<'_> {
         for producer in producers {
             let spec = labelled(producer, number, attempt);
             self.report.add_producer(&spec)?;
-            self.quiet()?;
-            self.lock.hold(LockMode::Exclusive, producer.tool)?;
+            let wait = (self.quiet_wait, None);
+            crate::quiet::hold_quiet(self.lock, producer.tool, wait, !self.cooled)?;
+            self.cooled = true;
             let result = crate::cli::run_reported(&config, &spec, options(), self.report);
             self.lock.release();
             if let Err(error) = result? {
@@ -141,12 +143,6 @@ impl Runner<'_> {
             }
         }
         Ok(())
-    }
-
-    /// Waits for a quiet machine with the lock released; exit 3 after the
-    /// limit.
-    fn quiet(&mut self) -> Result<()> {
-        crate::fast::quiet(self.lock, self.quiet_wait)
     }
 
     /// Repeats once, after a quiet machine, each producer whose first pass

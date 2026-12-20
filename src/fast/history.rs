@@ -287,7 +287,7 @@ pub(crate) fn producer_quiet(store: &Store, run_id: &str, artifact: &str) -> Res
 /// Why recorded conditions were not quiet, by the quiet-machine limits.
 pub(crate) fn machine_reasons(conditions: &Value) -> Vec<String> {
     let cpus = std::thread::available_parallelism().map_or(1, usize::from);
-    crate::ab::quiet::reasons(conditions, cpus, None)
+    crate::quiet::reasons(conditions, cpus, None)
 }
 
 /// Why a producer's hash control makes its cases ineligible.

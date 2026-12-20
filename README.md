@@ -176,6 +176,15 @@ none works as before.
   of the run's output, in the review's `factor_failures` and in the store's
   `factor_failures` view.
 
+## A quiet machine for every run
+
+Every measuring command waits for a quiet machine before each timed producer,
+launch or block (CPU pressure, load, power, temperature; a cool-down of two quiet
+readings ten seconds apart after builds and after waiting for the machine lock),
+at most `--quiet-wait` seconds (default 900; then exit 3), and ends by printing
+how the hash control moved around each timed producer. See
+[A quiet machine for every run](docs/measurement-integrity.md#a-quiet-machine-for-every-run).
+
 ## Fast screens
 
 Day to day, when everything is probably fine:

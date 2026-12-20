@@ -22,6 +22,7 @@ pub(crate) fn full_plan_digest(config: &LensConfig, tool: &str) -> Result<String
 }
 
 pub(super) fn measure(args: MeasureArgs) -> Result<()> {
+    crate::quiet::set_wait(args.fast.quiet_wait);
     if args.fast.fast && args.tool != "frames" {
         return super::fast::measure(&args);
     }
@@ -102,9 +103,7 @@ pub(super) fn measure_place(
     let highlight = highlight(place, &mut writer);
     let success = matches!(&outcome, Ok(failures) if failures.is_empty());
     run_store::complete(&mut run_report, &mut writer, success)?;
-    if let Some(highlight) = highlight {
-        eprint!("{}", crate::highlight::text(&highlight));
-    }
+    say_at_end(place, highlight.as_ref());
     place.keep_full_run()?;
     let failures = outcome?;
     let store = run_store::check(&writer);
@@ -118,6 +117,25 @@ pub(super) fn measure_place(
         );
     }
     store
+}
+
+/// The run's last words: failures by the declared factor, and the hash
+/// control around each timed producer whatever its size.
+fn say_at_end(
+    place: &scope::Place,
+    highlight: Option<&crate::artifacts::factor_failures::FactorFailures>,
+) {
+    if let Some(highlight) = highlight {
+        eprint!("{}", crate::highlight::text(highlight));
+    }
+    let artifacts: Vec<&str> = place
+        .producers
+        .iter()
+        .filter(|p| !p.probes.is_empty() || !p.benchmarks.is_empty())
+        .map(|p| p.artifact)
+        .collect();
+    let drift = crate::quiet::drift(&place.config.output_dir, &artifacts);
+    eprint!("{}", crate::quiet::drift_text(&drift));
 }
 
 /// The gates this run measured at the declared factor times their budget

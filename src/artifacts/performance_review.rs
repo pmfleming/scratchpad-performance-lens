@@ -18,6 +18,11 @@ pub struct GateOutcome {
     pub observation_status: String,
     pub observation_errors: Vec<String>,
     pub memory_assessments: Vec<Value>,
+    /// The hash control's drift (larger median over smaller) around the
+    /// producer that measured the gate, when the run recorded one: shown
+    /// beside the verdict even under the 1.25 that makes it noisy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_drift: Option<f64>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema, Serialize)]

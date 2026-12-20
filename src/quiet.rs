@@ -2,10 +2,13 @@
 //! `environment::conditions` reads: load, CPU and I/O pressure, the power
 //! source and temperatures, plus the governors from the machine identity.
 //!
-//! The A/B command waits (up to a stated limit, saying why once a minute)
-//! before the first block and between blocks, with the machine lock
-//! released so the work it waits for can finish; then it gives up with
-//! exit status 3. The limits are fixed and recorded with every block.
+//! Every measuring command (`measure`, `measure frames`, `ab`, and their
+//! fast screens) waits, before each timed launch or block and with the
+//! machine lock released, until the machine is quiet (up to a stated limit,
+//! saying why once a minute; then exit status 3). After the lens's own
+//! builds, after a busy reading and after waiting for the lock, it cools
+//! down: the machine must read quiet twice, ten seconds apart. The limits
+//! are fixed and recorded.
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -99,8 +102,22 @@ fn temperature(zones: &Value) -> Option<String> {
         .then(|| format!("temperature {hottest:.0} °C > {TEMPERATURE_LIMIT_C} °C"))
 }
 
+/// `SPLENS_QUIET_CHECK=off`: the lens's own integration tests run real
+/// probes on a machine that is building and testing; every reading then
+/// counts as quiet, records `quiet_check: off`, and each wait says so.
+fn check_off() -> bool {
+    std::env::var_os("SPLENS_QUIET_CHECK").is_some_and(|value| value == "off")
+}
+
 /// Reads the machine now.
 pub(crate) fn read(io_limit: Option<f64>) -> Reading {
+    if check_off() {
+        return Reading {
+            conditions: json!({"quiet_check": "off"}),
+            reasons: Vec::new(),
+            limits: limits(io_limit),
+        };
+    }
     let conditions = conditions();
     let cpus = std::thread::available_parallelism().map_or(1, usize::from);
     Reading {
@@ -136,7 +153,7 @@ pub(crate) fn wait(
         }
         if said.is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
             eprintln!(
-                "ab: waiting for a quiet machine ({}); giving up after {:.0} s",
+                "splens: waiting for a quiet machine ({}); giving up after {:.0} s",
                 reading.reasons.join(", "),
                 limit.as_secs_f64()
             );
@@ -145,6 +162,153 @@ pub(crate) fn wait(
         release();
         std::thread::sleep(every.min(limit.saturating_sub(started.elapsed())));
     }
+}
+
+/// How long a cooled-down machine must stay quiet: a second quiet reading
+/// this much later.
+pub(crate) const COOL_DOWN: Duration = if cfg!(test) {
+    Duration::from_millis(20)
+} else {
+    Duration::from_secs(10)
+};
+
+/// How often a wait reads the machine again.
+pub(crate) const POLL: Duration = if cfg!(test) {
+    Duration::from_millis(50)
+} else {
+    Duration::from_secs(10)
+};
+
+/// Held the lock without waiting for it.
+const NO_WAIT: Duration = Duration::from_secs(1);
+
+/// The exclusive machine lock taken on a quiet machine: waits for quiet
+/// with the lock released (cooling down first when `cool`: after the
+/// lens's own builds), takes the lock, and when taking it meant waiting
+/// for another process, lets it go and cools down again. Exit status 3
+/// once `limit` has passed without that.
+pub(crate) fn hold_quiet(
+    lock: &mut crate::machine_lock::MeasureLock,
+    purpose: &str,
+    (limit, io_limit): (Duration, Option<f64>),
+    mut cool: bool,
+) -> anyhow::Result<Reading> {
+    lock.may_time(purpose)?;
+    if check_off() {
+        eprintln!("splens: the quiet-machine check is off (SPLENS_QUIET_CHECK=off): times may come from a busy machine");
+    }
+    let started = Instant::now();
+    loop {
+        let left = limit.saturating_sub(started.elapsed());
+        let reading = settle(lock, (left, io_limit), cool);
+        if !reading.quiet() {
+            return Err(not_quiet(limit, &reading));
+        }
+        let asked = Instant::now();
+        lock.hold(crate::artifacts::measure_run::LockMode::Exclusive, purpose)?;
+        if asked.elapsed() < NO_WAIT {
+            return Ok(reading);
+        }
+        lock.release();
+        cool = true;
+    }
+}
+
+/// A quiet reading within `limit` (the lock released while waiting); with
+/// `cool`, or after any busy reading, only once a second reading
+/// `COOL_DOWN` later is quiet too. The last reading either way.
+pub(crate) fn settle(
+    lock: &mut crate::machine_lock::MeasureLock,
+    (limit, io_limit): (Duration, Option<f64>),
+    cool: bool,
+) -> Reading {
+    let started = Instant::now();
+    let mut release = || lock.release();
+    let mut reading = wait(limit, POLL, io_limit, &mut release);
+    let mut cool = cool || started.elapsed() >= POLL;
+    while cool && reading.quiet() && started.elapsed() < limit {
+        std::thread::sleep(COOL_DOWN.min(limit.saturating_sub(started.elapsed())));
+        let again = read(io_limit);
+        cool = !again.quiet();
+        reading = if again.quiet() {
+            again
+        } else {
+            wait(
+                limit.saturating_sub(started.elapsed()),
+                POLL,
+                io_limit,
+                &mut release,
+            )
+        };
+    }
+    reading
+}
+
+/// The error a machine that stayed busy ends a run with (exit status 3).
+pub(crate) fn not_quiet(limit: Duration, reading: &Reading) -> anyhow::Error {
+    anyhow::Error::new(crate::cli::scope::ExitStatus {
+        code: 3,
+        message: format!(
+            "the machine did not become quiet within {} s ({}); nothing more was timed",
+            limit.as_secs(),
+            reading.reasons.join(", ")
+        ),
+    })
+}
+
+/// The wait `measure` runs take (`--quiet-wait`), set once per process.
+static WAIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(900);
+
+pub(crate) fn set_wait(seconds: u64) {
+    WAIT.store(seconds, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn wait_limit() -> Duration {
+    Duration::from_secs(WAIT.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// A hash control drift worth a reader's attention beside a verdict.
+pub(crate) const DRIFT_NOTED: f64 = 1.05;
+
+/// The hash control around each producer that wrote one of `artifacts` in
+/// `directory` (its sidecar): the ratio of the medians before and after,
+/// by artifact. Reported with its size even under the 1.25 that makes a
+/// producer noisy: a reader of a flipped verdict sees it beside the verdict.
+pub(crate) fn drift(
+    directory: &std::path::Path,
+    artifacts: &[&str],
+) -> std::collections::BTreeMap<String, f64> {
+    artifacts
+        .iter()
+        .filter_map(|name| {
+            let sidecar = crate::provenance::sidecar(&directory.join(name));
+            let quality: Value = serde_json::from_slice(&std::fs::read(sidecar).ok()?).ok()?;
+            let ratio = quality["measurement_quality"]["control_median_ratio"].as_f64()?;
+            Some(((*name).to_owned(), ratio))
+        })
+        .collect()
+}
+
+/// The drift as the run's last lines.
+pub(crate) fn drift_text(drift: &std::collections::BTreeMap<String, f64>) -> String {
+    if drift.is_empty() {
+        return String::new();
+    }
+    let each: Vec<String> = drift
+        .iter()
+        .map(|(artifact, ratio)| {
+            let mark = if *ratio > crate::fast::history::CONTROL_LIMIT {
+                " (moved more than 1.10: read its gates with this beside them)"
+            } else {
+                ""
+            };
+            format!("{artifact} {ratio:.3}x{mark}")
+        })
+        .collect();
+    format!(
+        "Hash control around each producer (larger median over smaller; 1.25 makes it noisy): {}\n",
+        each.join(", ")
+    )
 }
 
 #[cfg(test)]

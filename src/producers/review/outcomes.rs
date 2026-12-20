@@ -115,6 +115,7 @@ impl<'a> Evidence<'a> {
             observation_status: status.into(),
             observation_errors: errors.into_iter().collect(),
             memory_assessments: self.memory,
+            control_drift: None,
         })
     }
 }
@@ -164,6 +165,18 @@ pub(super) fn matrix(
     Ok(result)
 }
 
+/// A gate's observation status, with the hash control drift beside it
+/// when it moved noticeably.
+fn observation(row: &GateOutcome) -> String {
+    match row
+        .control_drift
+        .filter(|r| *r >= crate::quiet::DRIFT_NOTED)
+    {
+        Some(ratio) => format!("{}; control moved {ratio:.3}x", row.observation_status),
+        None => row.observation_status.clone(),
+    }
+}
+
 pub(super) fn markdown(rows: &[GateOutcome]) -> String {
     let mut text = String::from("# Promise outcomes\n\nGenerated from the project manifest. Review runs attach provenance-validated evidence; the standalone description has no measurements. Unmeasured is not a pass. CPU render endpoints exclude display presentation. These are measured-sweep budget verdicts; promise health also requires scale, coverage and noise checks. The JSON matrix contains one row per gate; the tables repeat shared memberships for readability.\n\n");
     for p in review_scenarios() {
@@ -193,7 +206,7 @@ pub(super) fn markdown(rows: &[GateOutcome]) -> String {
                 d.durability_at_endpoint,
                 budget,
                 r.verdict,
-                r.observation_status
+                observation(r)
             ));
         }
         text.push('\n');

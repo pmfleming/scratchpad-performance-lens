@@ -9,6 +9,9 @@ fn splens() -> Command {
         .env("XDG_RUNTIME_DIR", lock_directory())
         // A run store of its own: a test never touches the default one.
         .env("XDG_STATE_HOME", lock_directory().join("state"))
+        // These runs time stand-in probes on a machine that is building and
+        // testing: the quiet-machine check would wait for it.
+        .env("SPLENS_QUIET_CHECK", "off")
         .env_remove("SPLENS_MACHINE_LOCK");
     command
 }

@@ -67,6 +67,7 @@ pub fn performance_review(config: &LensConfig, _options: MeasureOptions) -> Resu
     let mut artifact = evaluate::evaluate(&inputs, scope.as_deref(), &annotate)?;
     artifact.factor_failures =
         crate::highlight::of_directory(&config.output_dir, &config.project_root);
+    annotate_drift(&mut artifact.outcome_matrix, &config.output_dir);
     // Failures by the declared factor come first, before the per-promise detail.
     std::fs::write(
         config.output_dir.join("promise-outcomes.md"),
@@ -82,6 +83,32 @@ pub fn performance_review(config: &LensConfig, _options: MeasureOptions) -> Resu
         "performance review",
         render_performance_review(&payload),
     )
+}
+
+/// Each gate carries the hash control drift around the producer that
+/// measured it.
+fn annotate_drift(
+    rows: &mut [crate::artifacts::performance_review::GateOutcome],
+    directory: &std::path::Path,
+) {
+    let drift = crate::quiet::drift(
+        directory,
+        &[
+            "capacity_report.json",
+            "resource_profiles.json",
+            "frame_metrics.json",
+            "search_workflow_metrics.json",
+        ],
+    );
+    for row in rows {
+        let artifact = match (row.kind.as_str(), row.budget["probe"].as_str()) {
+            ("capacity_budgets", _) => "capacity_report.json",
+            ("resource_budgets", _) => "resource_profiles.json",
+            (_, Some("search_workflow_metrics")) => "search_workflow_metrics.json",
+            _ => "frame_metrics.json",
+        };
+        row.control_drift = drift.get(artifact).copied();
+    }
 }
 
 // Only this report needs presentation aliases for raw frame evidence.

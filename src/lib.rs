@@ -13,6 +13,7 @@ mod phases;
 mod process;
 mod producers;
 mod provenance;
+mod quiet;
 mod scoped;
 mod selection;
 mod session_tools;

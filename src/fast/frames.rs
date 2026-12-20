@@ -9,7 +9,6 @@ use super::reference::{self, Reference, Source};
 use super::Flags;
 use crate::ab::schedule::Block;
 use crate::artifacts::fast_screen::FullCheck;
-use crate::artifacts::measure_run::LockMode;
 use crate::config::LensConfig;
 use crate::frames::launch::{self, Launched};
 use crate::frames::measure::FramesArgs;
@@ -138,6 +137,7 @@ impl Screen<'_> {
             screen: self,
             lock,
             next_launch: 0,
+            cooled: false,
         };
         if let Err(error) = develop::screen(
             &mut measurer,
@@ -341,6 +341,8 @@ struct Launcher<'a, 'b> {
     screen: &'b Screen<'a>,
     lock: &'b mut MeasureLock,
     next_launch: i64,
+    /// The first launch has cooled down after the build.
+    cooled: bool,
 }
 
 impl Measure for Launcher<'_, '_> {
@@ -349,9 +351,9 @@ impl Measure for Launcher<'_, '_> {
         let Some(executable) = screen.executables.iter().find(|e| e.suite == block.suite) else {
             anyhow::bail!("no {} executable", block.suite);
         };
-        super::quiet(self.lock, Duration::from_secs(screen.flags.quiet_wait))?;
-        self.lock
-            .hold(LockMode::Exclusive, "measure frames --fast")?;
+        let wait = (Duration::from_secs(screen.flags.quiet_wait), None);
+        crate::quiet::hold_quiet(self.lock, "measure frames --fast", wait, !self.cooled)?;
+        self.cooled = true;
         let before = crate::environment::control();
         let ids = block.ids();
         let suffix = if attempt == 0 { "" } else { "-replacement" };

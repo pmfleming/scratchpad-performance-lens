@@ -129,6 +129,7 @@ impl Project {
         );
         // A fresh counter for each run's control readings.
         let _ = std::fs::remove_file(self.path("control.count"));
+        let _ = std::fs::remove_file(self.path("quiet.count"));
         Command::new(std::env::current_exe().unwrap())
             .args([
                 "cli::fast::tests::child",
@@ -380,5 +381,44 @@ fn a_fast_screen_refuses_what_it_cannot_be() {
     assert!(
         !project.path("perf.db").exists(),
         "refused before anything ran"
+    );
+}
+
+#[test]
+fn every_measuring_run_waits_for_a_quiet_machine_and_says_how_the_control_moved() {
+    let project = Project::new();
+    let mut busy = quiet();
+    busy["cpu_pressure"] = json!("some avg10=23.40 avg60=20.00 avg300=10.00 total=1");
+    // Busy twice, then quiet: a normal run waits, cools down, measures.
+    std::fs::write(
+        project.path("quiet.json"),
+        json!([busy.clone(), busy.clone(), quiet()]).to_string(),
+    )
+    .unwrap();
+    let waited = expect(
+        project.run(&["measure", "capacity", "--quiet-wait", "5"]),
+        0,
+        "busy, then quiet",
+    );
+    let said = String::from_utf8_lossy(&waited.stderr);
+    assert!(
+        said.contains("waiting for a quiet machine (CPU pressure 23.4%"),
+        "{said}"
+    );
+    assert!(said.contains("Hash control around each producer"), "{said}");
+    assert!(said.contains("capacity_report.json"), "{said}");
+    // Busy throughout: nothing is timed, exit 3.
+    std::fs::write(project.path("quiet.json"), json!([busy]).to_string()).unwrap();
+    let refused = expect(
+        project.run(&["measure", "capacity", "--quiet-wait", "1"]),
+        3,
+        "busy throughout",
+    );
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("did not become quiet"));
+    // A fast screen waits the same way.
+    expect(
+        project.run(&["measure", "capacity", "--fast", "--quiet-wait", "1"]),
+        3,
+        "a fast screen on a busy machine",
     );
 }

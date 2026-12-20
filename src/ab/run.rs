@@ -5,28 +5,20 @@ use super::resume::{self, Carry};
 use super::samples::{rounds_by_case, undecided};
 use super::schedule::{self, Block, Order};
 use super::sides::{self, Checkouts, Side};
-use super::{history, quiet, report, AbArgs};
-use crate::artifacts::measure_run::LockMode;
-use crate::cli::scope::ExitStatus;
+use super::{history, report, AbArgs};
 use crate::config::LensConfig;
 use crate::frames::launch::{self, Launched};
 use crate::frames::select::{self, Selection};
 use crate::frames::store::{self as frame_store, FrameRunRow, LaunchRow, Position};
 use crate::frames::{listing, DevCase, Listings, Windows};
 use crate::machine_lock::MeasureLock;
+use crate::quiet;
 use crate::store::Store;
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
-/// How often a wait for a quiet machine reads it again.
-const POLL: Duration = if cfg!(test) {
-    Duration::from_millis(50)
-} else {
-    Duration::from_secs(10)
-};
 
 /// The default windows of an A/B launch: 1 s warm-up, 2 s measurement.
 const WINDOWS: Windows = Windows::Given {
@@ -262,6 +254,7 @@ pub(super) fn run(args: &AbArgs, arguments: Vec<String>) -> Result<()> {
         problems: Vec::new(),
         quiet_wait: Duration::from_secs(args.quiet_wait),
         io_limit: args.io_pressure_limit,
+        cooled: false,
     };
     let clock = Instant::now();
     let ended = runner.rounds(args.rounds_cap as usize, &thresholds);
@@ -356,6 +349,8 @@ struct Runner<'a> {
     quiet_wait: Duration,
     /// I/O pressure (`some avg10`, %) above which the machine is not quiet.
     io_limit: Option<f64>,
+    /// The first block has cooled down after the builds.
+    cooled: bool,
 }
 
 impl<'a> Runner<'a> {
@@ -452,8 +447,12 @@ impl<'a> Runner<'a> {
     /// control, the four launches in the drawn order, the control again;
     /// then commits it.
     fn attempt(&mut self, block: &Block, round: usize, attempt: usize) -> Result<Attempted> {
-        let reading = self.quiet()?;
-        self.lock.hold(LockMode::Exclusive, "ab block")?;
+        let wait = (self.quiet_wait, self.io_limit);
+        let reading =
+            quiet::hold_quiet(&mut self.lock, "ab block", wait, !self.cooled).map_err(|error| {
+                error.context("the blocks finished so far are in the store (--resume)")
+            })?;
+        self.cooled = true;
         let before = crate::environment::control();
         let order = schedule::order(self.setup.seed, block.index, round);
         let launches = self.launches(block, (round, attempt), order)?;
@@ -500,24 +499,6 @@ impl<'a> Runner<'a> {
             }
         }
         Ok(launches)
-    }
-
-    /// Waits for a quiet machine without holding the lock; gives up with
-    /// exit status 3.
-    fn quiet(&mut self) -> Result<quiet::Reading> {
-        let lock = &mut self.lock;
-        let reading = quiet::wait(self.quiet_wait, POLL, self.io_limit, &mut || lock.release());
-        if reading.quiet() {
-            return Ok(reading);
-        }
-        Err(anyhow::Error::new(ExitStatus {
-            code: 3,
-            message: format!(
-                "the machine did not become quiet within {} s ({}); the blocks finished so far are in the store (--resume)",
-                self.quiet_wait.as_secs(),
-                reading.reasons.join(", ")
-            ),
-        }))
     }
 
     fn launch(&self, block: &Block, side: &Side, label: &str) -> Result<Launched> {
