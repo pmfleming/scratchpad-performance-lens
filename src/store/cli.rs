@@ -75,52 +75,75 @@ struct RunsArgs {
 }
 
 pub(crate) fn run(args: DbArgs) -> Result<()> {
-    let config = LensConfig::load(args.config.as_deref())?;
-    let configured = args.config.as_ref().and(config.database.as_deref());
-    let path = super::resolve(args.database.as_deref(), configured)?;
+    let configured = crate::config::database(args.config.as_deref())?;
+    let path = super::resolve(args.database.as_deref(), configured.as_deref())?;
     match args.command {
-        DbCommand::Path => println!("{}", path.display()),
-        DbCommand::Init => {
-            let store = Store::open(&path)?;
-            println!(
-                "{} is a splens store at schema step {}",
-                path.display(),
-                store.applied.last().map_or(0, |step| step.version)
-            );
+        DbCommand::Path => {
+            println!("{}", path.display());
+            Ok(())
         }
-        DbCommand::Info => {
-            for line in check::info(&Store::open_existing(&path)?)? {
-                println!("{line}");
-            }
+        DbCommand::Init => init(&path),
+        DbCommand::Check => check_store(&path),
+        DbCommand::Import(import) => {
+            let config = LensConfig::load(args.config.as_deref())?;
+            import_directory(&Store::open(&path)?, &config, import)
         }
-        DbCommand::Check => {
-            let store = Store::open_existing(&path)?;
-            let problems = check::check(&store)?;
-            if !problems.is_empty() {
-                bail!(
-                    "{} is not intact:\n- {}",
-                    path.display(),
-                    problems.join("\n- ")
-                );
-            }
-            println!(
-                "{} is intact: schema steps, finished runs' seals and stored bytes verified",
-                path.display()
-            );
-        }
-        DbCommand::Runs(runs) => print_runs(&Store::open_existing(&path)?, runs.limit)?,
-        DbCommand::Query { sql } => print_query(&Store::open_existing(&path)?, &sql)?,
-        DbCommand::Import(import) => import_directory(&Store::open(&path)?, &config, import)?,
-        DbCommand::Export(export) => {
-            let store = Store::open_existing(&path)?;
-            let written = match (&export.run, &export.import) {
-                (Some(run), _) => super::export::run(&store, run, &export.out)?,
-                (None, Some(import)) => super::export::import(&store, import, &export.out)?,
-                (None, None) => unreachable!("clap requires one"),
-            };
-            println!("wrote {} files to {}", written.len(), export.out.display());
-        }
+        DbCommand::Export(export) => export_files(&path, &export),
+        reading => read(&Store::open_existing(&path)?, reading),
     }
+}
+
+/// The commands that only read an existing store.
+fn read(store: &Store, command: DbCommand) -> Result<()> {
+    match command {
+        DbCommand::Info => check::info(store)?
+            .iter()
+            .for_each(|line| println!("{line}")),
+        DbCommand::Runs(runs) => print_runs(store, runs.limit)?,
+        DbCommand::Query { sql } => print_query(store, &sql)?,
+        other => bail!("{other:?} does not only read"),
+    }
+    Ok(())
+}
+
+fn init(path: &std::path::Path) -> Result<()> {
+    let store = Store::open(path)?;
+    println!(
+        "{} is a splens store at schema step {}",
+        path.display(),
+        store.applied.last().map_or(0, |step| step.version)
+    );
+    Ok(())
+}
+
+fn check_store(path: &std::path::Path) -> Result<()> {
+    let problems = check::check(&Store::open_existing(path)?)?;
+    if !problems.is_empty() {
+        bail!(
+            "{} is not intact:
+- {}",
+            path.display(),
+            problems.join(
+                "
+- "
+            )
+        );
+    }
+    println!(
+        "{} is intact: schema steps, finished runs' seals and stored bytes verified",
+        path.display()
+    );
+    Ok(())
+}
+
+fn export_files(path: &std::path::Path, export: &ExportArgs) -> Result<()> {
+    let store = Store::open_existing(path)?;
+    let written = match (&export.run, &export.import) {
+        (Some(run), _) => super::export::run(&store, run, &export.out)?,
+        (None, Some(import)) => super::export::import(&store, import, &export.out)?,
+        (None, None) => bail!("name a run (--run) or an import (--import)"),
+    };
+    println!("wrote {} files to {}", written.len(), export.out.display());
     Ok(())
 }
 

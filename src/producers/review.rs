@@ -625,7 +625,6 @@ mod tests {
             project_name: "fixture".into(),
             project_root: root.path().into(),
             output_dir: root.path().into(),
-            database: None,
         };
         let path = root.path().join("capacity_report.json");
         std::fs::write(&path, r#"{"scenarios":[{"scenario":"tab_count_ceiling"}]}"#)?;

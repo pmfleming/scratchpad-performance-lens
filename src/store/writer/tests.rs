@@ -7,6 +7,7 @@ use crate::artifacts::measure_run::{
 };
 use crate::config::LensConfig;
 use crate::store::selection::{Producer, Used};
+use crate::store::tests::texts;
 use crate::store::{check, export, Store};
 use anyhow::Result;
 use serde_json::json;
@@ -140,15 +141,6 @@ fn fake_run(config: &LensConfig, database: &Path) -> Result<RunWriter> {
         writer.finish(&run, &bytes);
         Ok(writer)
     })
-}
-
-fn texts(store: &Store, sql: &str) -> Vec<String> {
-    store
-        .rows(sql, Vec::new())
-        .unwrap()
-        .into_iter()
-        .map(|row| row.iter().map(check::display).collect::<Vec<_>>().join("|"))
-        .collect()
 }
 
 #[test]
@@ -291,7 +283,6 @@ fn child() {
         project_name: "fixture".into(),
         project_root: directory.join("project"),
         output_dir: directory.join("project/target/analysis"),
-        database: None,
     };
     fake_run(&config, &directory.join("perf.db")).unwrap();
 }

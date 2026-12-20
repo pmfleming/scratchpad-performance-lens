@@ -150,23 +150,6 @@ fn a_newer_store_is_read_but_never_written() -> Result<()> {
 }
 
 #[test]
-fn a_changed_step_is_refused_until_a_migration_exists() -> Result<()> {
-    let directory = tempfile::tempdir()?;
-    let path = directory.path().join("perf.db");
-    Store::open(&path)?;
-    let changed = schema::Step {
-        version: 1,
-        sql: "CREATE TABLE run(run_id TEXT PRIMARY KEY) STRICT;",
-    };
-    let refused = Store::open_steps(&path, &[changed], true)
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(refused.contains("needs a migration"), "{refused}");
-    Ok(())
-}
-
-#[test]
 fn runs_of_ended_processes_are_abandoned_and_live_ones_kept() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("perf.db");
@@ -251,19 +234,29 @@ fn finished_runs_are_immutable_and_a_change_around_the_triggers_is_found() -> Re
 }
 
 #[test]
-fn a_step_that_does_not_only_add_is_never_applied_to_history() -> Result<()> {
+fn steps_that_would_rewrite_history_are_refused_until_a_migration_exists() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("perf.db");
     Store::open(&path)?;
+    let changed = schema::Step {
+        version: 1,
+        sql: "CREATE TABLE run(run_id TEXT PRIMARY KEY) STRICT;",
+    };
     let dropping = schema::Step {
         version: 2,
         sql: "DROP TABLE comparison_item;",
     };
-    let refused = Store::open_steps(&path, &[schema::STEPS[0], dropping], true)
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(refused.contains("needs a migration"), "{refused}");
+    for steps in [vec![changed], vec![schema::STEPS[0], dropping]] {
+        let refused = Store::open_steps(&path, &steps, true)
+            .err()
+            .map(|error| error.to_string());
+        assert!(
+            refused
+                .as_deref()
+                .is_some_and(|text| text.contains("needs a migration")),
+            "{refused:?}"
+        );
+    }
     let store = Store::open(&path)?;
     assert_eq!(
         store.integer("SELECT COUNT(*) FROM comparison_item", Vec::new())?,
@@ -292,4 +285,14 @@ fn processes_creating_the_same_store_at_once_all_succeed() -> Result<()> {
         1
     );
     Ok(())
+}
+
+/// Every row of `sql`, its columns joined by `|`, for assertions.
+pub(crate) fn texts(store: &Store, sql: &str) -> Vec<String> {
+    store
+        .rows(sql, Vec::new())
+        .unwrap()
+        .into_iter()
+        .map(|row| row.iter().map(check::display).collect::<Vec<_>>().join("|"))
+        .collect()
 }

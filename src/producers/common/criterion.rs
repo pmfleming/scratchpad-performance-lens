@@ -529,7 +529,6 @@ mod tests {
             project_name: "fixture".into(),
             project_root: root.path().into(),
             output_dir: root.path().join("analysis"),
-            database: None,
         };
         for fail_on_slow in [false, true] {
             let options = crate::cli::MeasureOptions {

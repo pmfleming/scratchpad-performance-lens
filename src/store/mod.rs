@@ -24,6 +24,7 @@ mod inventory;
 mod launch;
 pub(crate) mod project;
 mod record;
+mod rows;
 pub(crate) mod schema;
 mod seal;
 pub(crate) mod selection;
@@ -328,6 +329,20 @@ impl Store {
             anyhow::Ok((names, output))
         })
         .with_context(|| format!("store: {sql}"))
+    }
+
+    /// The first column of every row of a query, as text (NULLs left out).
+    pub(crate) fn texts(&self, sql: &str, parameters: Vec<Value>) -> Result<Vec<String>> {
+        Ok(self
+            .rows(sql, parameters)?
+            .into_iter()
+            .filter_map(|row| {
+                row.into_iter().next().and_then(|value| match value {
+                    Value::Text(text) => Some(text),
+                    _ => None,
+                })
+            })
+            .collect())
     }
 
     /// The single integer a query returns.

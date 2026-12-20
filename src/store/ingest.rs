@@ -171,20 +171,18 @@ fn inventory_case(kind: &str, case_id: &str) -> Option<String> {
 fn summaries(row: &Value) -> Vec<(String, f64, Option<&'static str>)> {
     let mut summaries = Vec::new();
     for (name, value) in row.as_object().into_iter().flatten() {
-        match value {
-            Value::Object(fields) => {
-                for (field, inner) in fields {
-                    if let Some(number) = number(inner) {
-                        summaries.push((format!("{name}.{field}"), number, unit(name)));
-                    }
-                }
-            }
-            value => {
-                if let Some(number) = number(value) {
-                    summaries.push((name.clone(), number, unit(name)));
-                }
-            }
-        }
+        let fields: Vec<(String, &Value)> = match value {
+            Value::Object(fields) => fields
+                .iter()
+                .map(|(field, inner)| (format!("{name}.{field}"), inner))
+                .collect(),
+            value => vec![(name.clone(), value)],
+        };
+        summaries.extend(
+            fields
+                .into_iter()
+                .filter_map(|(metric, value)| Some((metric, number(value)?, unit(name)))),
+        );
     }
     summaries
 }

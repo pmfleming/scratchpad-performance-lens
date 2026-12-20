@@ -219,7 +219,6 @@ mod tests {
             project_name: "fixture".to_string(),
             project_root: dir.path().to_path_buf(),
             output_dir: dir.path().to_path_buf(),
-            database: None,
         };
 
         let statuses = source_status(&config, &crate::provenance::context(&config.project_root));

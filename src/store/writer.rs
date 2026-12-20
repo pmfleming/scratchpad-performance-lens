@@ -339,7 +339,7 @@ fn launches_of(
             .stderr
             .as_ref()
             .and_then(|path| std::fs::read(path).ok());
-        launch::insert(
+        launch::insert_launch(
             store,
             &state.run_id,
             state.next_launch,
@@ -379,7 +379,7 @@ fn files(store: &Store, state: &mut State, tool: &str, artifact: &str) -> Result
 
 /// Criterion's batches behind each Criterion case the artifact reports.
 fn criterion_samples(store: &Store, state: &State, artifact: &str) -> Result<()> {
-    let cases = store.rows(
+    let cases = store.texts(
         "SELECT case_id FROM case_result WHERE run_id = ?1 AND artifact = ?2 AND inventory_case LIKE 'criterion/%'",
         vec![Sql::Text(state.run_id.clone()), Sql::Text(artifact.into())],
     )?;
@@ -387,10 +387,7 @@ fn criterion_samples(store: &Store, state: &State, artifact: &str) -> Result<()>
         return Ok(());
     }
     let directory = crate::shared::cargo_target_directory(&state.project_root).join("criterion");
-    for case in cases
-        .iter()
-        .filter_map(|row| row.first().and_then(Sql::as_text))
-    {
+    for case in &cases {
         let relative = format!("{case}/new/sample.json");
         let Some(sample) = std::fs::read(directory.join(&relative))
             .ok()
@@ -399,7 +396,7 @@ fn criterion_samples(store: &Store, state: &State, artifact: &str) -> Result<()>
             continue;
         };
         let samples = super::ingest::criterion_samples(&sample, &format!("criterion/{relative}"));
-        record::samples(store, &state.run_id, artifact, case, &samples, 0)?;
+        record::samples(store, &state.run_id, artifact, case, &samples)?;
         store.execute(
             "UPDATE case_result SET sample_count = ?4 WHERE run_id = ?1 AND artifact = ?2 AND case_id = ?3",
             vec![

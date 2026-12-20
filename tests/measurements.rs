@@ -122,6 +122,7 @@ fn probes_use_cargo_executables_with_environment_or_configured_target_directorie
         assert_built_once_and_identified(root.path(), &destination)?;
         if via_environment {
             exercise_event_probes(root.path(), &destination)?;
+            assert_probe_runs_stored(root.path())?;
         }
     }
     Ok(())
@@ -230,7 +231,6 @@ fn exercise_event_probes(root: &std::path::Path, target: &std::path::Path) -> an
         );
         let report: Value =
             serde_json::from_slice(&fs::read(root.join("target/analysis").join(file))?)?;
-        assert_stored(root, file)?;
         let rows = report["scenarios"].as_array().unwrap();
         if success {
             assert_eq!(rows.len(), 12);
@@ -341,45 +341,60 @@ fn unverified_criterion_cannot_supply_evidence_or_pass_fail_on_slow() -> anyhow:
     Ok(())
 }
 
-/// The run that wrote `file` is in the run store: its files export byte for
-/// byte, and every case of the artifact has a row with its sample count
-/// and budget verdict.
-fn assert_stored(root: &std::path::Path, file: &str) -> anyhow::Result<()> {
-    let analysis = root.join("target/analysis");
-    let run: Value = serde_json::from_slice(&std::fs::read(analysis.join("measure_run.json"))?)?;
-    assert_eq!(run["store"]["status"], "written", "{}", run["store"]);
-    let run_id = run["store"]["run_id"].as_str().unwrap();
-    let out = tempfile::tempdir()?;
-    let export = splens()
-        .args(["db", "export", "--run", run_id, "--out"])
-        .arg(out.path())
-        .current_dir(root)
-        .output()?;
-    assert!(
-        export.status.success(),
+/// The output lines of `splens db ARGS` on the test's run store.
+fn db(root: &std::path::Path, args: &[&str]) -> anyhow::Result<Vec<String>> {
+    let output = splens().arg("db").args(args).current_dir(root).output()?;
+    anyhow::ensure!(
+        output.status.success(),
         "{}",
-        String::from_utf8_lossy(&export.stderr)
+        String::from_utf8_lossy(&output.stderr)
     );
-    for name in [
-        "measure_run.json".to_owned(),
-        file.to_owned(),
-        format!("{file}.provenance.json"),
-    ] {
+    Ok(String::from_utf8(output.stdout)?
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Rows of a read-only query of the test's run store, tab-separated.
+fn query(root: &std::path::Path, sql: &str) -> anyhow::Result<Vec<String>> {
+    Ok(db(root, &["query", sql])?.into_iter().skip(1).collect())
+}
+
+/// Both probe runs of `exercise_event_probes` are in the run store; on
+/// disk the capacity run's record replaced the resources run's.
+fn assert_probe_runs_stored(root: &std::path::Path) -> anyhow::Result<()> {
+    assert_stored(root, "resources", "resource_profiles.json")?;
+    assert_stored(root, "capacity", "capacity_report.json")
+}
+
+/// The latest `selection` run of the project at `root` is in the run store:
+/// the files it left export byte for byte, and every case of `file` has a
+/// row with its sample count and budget verdict.
+fn assert_stored(root: &std::path::Path, selection: &str, file: &str) -> anyhow::Result<()> {
+    let analysis = root.join("target/analysis");
+    let run_id = query(
+        root,
+        &format!("SELECT r.run_id FROM run r JOIN project p ON p.project_id = r.project_id WHERE r.selection = '{selection}' AND p.first_seen_path = '{}' ORDER BY r.started_at DESC LIMIT 1", std::fs::canonicalize(root)?.display()),
+    )?
+    .pop()
+    .expect("the run is stored");
+    let out = tempfile::tempdir()?;
+    let out_path = out.path().display().to_string();
+    db(root, &["export", "--run", &run_id, "--out", &out_path])?;
+    let record: Value =
+        serde_json::from_slice(&std::fs::read(out.path().join("measure_run.json"))?)?;
+    assert_eq!(record["store"]["status"], "written");
+    for name in [file.to_owned(), format!("{file}.provenance.json")] {
         assert_eq!(
             std::fs::read(out.path().join(&name))?,
             std::fs::read(analysis.join(&name))?,
             "{name}"
         );
     }
-    let query = splens()
-        .args([
-            "db",
-            "query",
-            &format!("SELECT case_id, sample_count, budget_status FROM case_result WHERE run_id = '{run_id}' ORDER BY case_id"),
-        ])
-        .current_dir(root)
-        .output()?;
-    let stored = String::from_utf8(query.stdout)?;
+    let stored = query(
+        root,
+        &format!("SELECT case_id, sample_count, budget_status FROM case_result WHERE run_id = '{run_id}' ORDER BY case_id"),
+    )?;
     let report: Value = serde_json::from_slice(&std::fs::read(analysis.join(file))?)?;
     let mut expected: Vec<String> = report["scenarios"]
         .as_array()
@@ -397,17 +412,10 @@ fn assert_stored(root: &std::path::Path, file: &str) -> anyhow::Result<()> {
                 })
                 .sum();
             let verdict = row["budget_status"].as_str().unwrap_or_default();
-            format!(
-                "{}\t{samples}\t{verdict}",
-                row["scenario"].as_str().unwrap()
-            )
+            format!("{}	{samples}	{verdict}", row["scenario"].as_str().unwrap())
         })
         .collect();
     expected.sort();
-    assert_eq!(
-        stored.lines().skip(1).collect::<Vec<_>>(),
-        expected,
-        "{file}"
-    );
+    assert_eq!(stored, expected, "{file}");
     Ok(())
 }

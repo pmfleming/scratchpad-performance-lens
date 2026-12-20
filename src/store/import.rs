@@ -11,6 +11,7 @@
 use super::inventory::Inventory;
 use super::launch::{self, Launch};
 use super::record::{self, Ending, NewRun};
+use super::rows::{self, insert, Conflict};
 use super::selection::{Producer, Used};
 use super::{host::Host, Store};
 use crate::artifacts::measure_run::{MeasureRunArtifact, RunStatus};
@@ -129,14 +130,10 @@ fn already_imported(store: &Store, import_id: &str) -> Result<Option<Vec<String>
     if known == 0 {
         return Ok(None);
     }
-    let runs = store
-        .rows(
-            "SELECT run_id FROM run WHERE import_id = ?1",
-            vec![Sql::Text(import_id.into())],
-        )?
-        .into_iter()
-        .filter_map(|row| row.first().and_then(Sql::as_text).cloned())
-        .collect();
+    let runs = store.texts(
+        "SELECT run_id FROM run WHERE import_id = ?1",
+        vec![Sql::Text(import_id.into())],
+    )?;
     Ok(Some(runs))
 }
 
@@ -217,20 +214,17 @@ fn reconstruct_inventory(
 }
 
 fn batch(store: &Store, request: &Request<'_>, import_id: &str, account: &Value) -> Result<()> {
-    store.execute(
-        "INSERT INTO import_batch(import_id, directory, purpose, revision, note, imported_at, lens_version, account) \
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        vec![
-            Sql::Text(import_id.into()),
-            Sql::Text(request.directory.display().to_string()),
-            Sql::Text(request.purpose.into()),
-            super::text(request.revision.clone()),
-            super::text(request.note.clone()),
-            Sql::Real(crate::provenance::timestamp()),
-            Sql::Text(env!("CARGO_PKG_VERSION").into()),
-            Sql::Text(account.to_string()),
-        ],
-    )?;
+    let row = rows::ImportBatch {
+        import_id,
+        directory: request.directory.display().to_string(),
+        purpose: request.purpose,
+        revision: request.revision.as_deref(),
+        note: request.note.as_deref(),
+        imported_at: crate::provenance::timestamp(),
+        lens_version: env!("CARGO_PKG_VERSION"),
+        account: account.to_string(),
+    };
+    insert(store, "import_batch", &row, Conflict::Fail)?;
     let identity = super::project::identify(&request.project_root);
     record::project(store, &identity, &request.project_name)
 }
@@ -338,7 +332,7 @@ impl Written<'_> {
                 ..Launch::default()
             };
             let stderr = probe.stderr.as_ref().map(|file| file.bytes.as_slice());
-            launch::insert(
+            launch::insert_launch(
                 store,
                 self.run_id,
                 ordinal as i64,
@@ -409,30 +403,28 @@ fn files_of(
         }
         let bound = decision.disposition != Disposition::Fragment;
         let reason = with_matches(store, &file.sha256, run_id, decision.reason)?;
-        store.execute(
-            "INSERT INTO import_file(import_id, path, sha256, length, disposition, run_id, reason) \
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            vec![
-                Sql::Text(import_id.into()),
-                Sql::Text(file.path.clone()),
-                Sql::Text(file.sha256.clone()),
-                Sql::Integer(file.bytes.len() as i64),
-                Sql::Text(decision.disposition.name().into()),
-                super::text(run_id.filter(|_| bound)),
-                Sql::Text(reason),
-            ],
-        )?;
+        let row = rows::ImportFile {
+            import_id,
+            path: &file.path,
+            sha256: Some(&file.sha256),
+            length: file.bytes.len(),
+            disposition: decision.disposition.name(),
+            run_id: run_id.filter(|_| bound),
+            reason: &reason,
+        };
+        insert(store, "import_file", &row, Conflict::Fail)?;
     }
     for (path, reason) in &plan.skipped {
-        store.execute(
-            "INSERT INTO import_file(import_id, path, sha256, length, disposition, run_id, reason) \
-             VALUES(?1, ?2, NULL, 0, 'skipped', NULL, ?3)",
-            vec![
-                Sql::Text(import_id.into()),
-                Sql::Text(path.clone()),
-                Sql::Text(reason.clone()),
-            ],
-        )?;
+        let row = rows::ImportFile {
+            import_id,
+            path,
+            sha256: None,
+            length: 0,
+            disposition: "skipped",
+            run_id: None,
+            reason,
+        };
+        insert(store, "import_file", &row, Conflict::Fail)?;
     }
     Ok(())
 }
@@ -445,15 +437,11 @@ fn with_matches(
     run_id: Option<&str>,
     reason: String,
 ) -> Result<String> {
-    let matches: Vec<String> = store
-        .rows(
-            "SELECT run_id || ':' || name FROM artifact WHERE sha256 = ?1 AND run_id IS NOT ?2 \
+    let matches = store.texts(
+        "SELECT run_id || ':' || name FROM artifact WHERE sha256 = ?1 AND run_id IS NOT ?2 \
              ORDER BY run_id, name",
-            vec![Sql::Text(sha256.into()), super::text(run_id)],
-        )?
-        .into_iter()
-        .filter_map(|row| row.first().and_then(Sql::as_text).cloned())
-        .collect();
+        vec![Sql::Text(sha256.into()), super::text(run_id)],
+    )?;
     Ok(if matches.is_empty() {
         reason
     } else {

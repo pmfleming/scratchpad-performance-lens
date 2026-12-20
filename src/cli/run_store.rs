@@ -11,6 +11,7 @@ use std::path::Path;
 /// Opens the run store and inserts the run before anything is measured.
 pub(super) fn open(
     database: Option<&Path>,
+    config_file: Option<&Path>,
     config: &LensConfig,
     selection: &str,
     selected: &[&ProducerSpec],
@@ -32,7 +33,10 @@ pub(super) fn open(
         .collect();
     let writer = RunWriter::open(Start {
         config,
-        database: crate::store::resolve(database, config.database.as_deref())?,
+        database: crate::store::resolve(
+            database,
+            crate::config::database(config_file)?.as_deref(),
+        )?,
         arguments: std::env::args().skip(1).collect(),
         selection,
         used,

@@ -429,6 +429,7 @@ fn measure(args: MeasureArgs) -> Result<()> {
     let mut run_report = run_report::RunReport::start(&config.output_dir, &args.tool, &selected)?;
     let mut writer = run_store::open(
         args.database.as_deref(),
+        args.config.as_deref(),
         &config,
         &args.tool,
         &selected,

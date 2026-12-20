@@ -1,6 +1,7 @@
 //! Importing a mixed result directory: what binds, what stays a fragment,
 //! and that everything comes back out byte for byte.
 use super::{import, Outcome, Request};
+use crate::store::tests::texts;
 use crate::store::{check, export, Store};
 use anyhow::Result;
 use serde_json::json;
@@ -142,15 +143,6 @@ fn request<'a>(
         producers,
         command: vec!["splens".into(), "db".into(), "import".into()],
     }
-}
-
-fn texts(store: &Store, sql: &str) -> Vec<String> {
-    store
-        .rows(sql, Vec::new())
-        .unwrap()
-        .into_iter()
-        .map(|row| row.iter().map(check::display).collect::<Vec<_>>().join("|"))
-        .collect()
 }
 
 #[test]
