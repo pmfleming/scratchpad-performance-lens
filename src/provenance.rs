@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod run_context;
+pub(crate) use run_context::{recheck as recheck_run_context, with_run_context};
+
 pub fn timestamp() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -58,26 +61,21 @@ thread_local! {
 }
 
 pub(crate) fn with_run_snapshot<T>(root: &Path, run: impl FnOnce() -> T) -> T {
-    struct Restore(Option<RunSnapshot>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            RUN_SNAPSHOT.with(|slot| {
-                slot.replace(self.0.take());
-            });
-        }
-    }
-    let _restore = Restore(RUN_SNAPSHOT.with(|slot| {
-        slot.replace(Some(RunSnapshot {
-            root: root.to_owned(),
-            value: None,
-            conditions: crate::environment::conditions(),
-            control: crate::environment::control(),
-        }))
-    }));
-    run()
+    let snapshot = RunSnapshot {
+        root: root.to_owned(),
+        value: None,
+        conditions: crate::environment::conditions(),
+        control: crate::environment::control(),
+    };
+    crate::scoped::with_value(&RUN_SNAPSHOT, snapshot, run)
 }
 
+/// The provenance context of `root`: the run's when `measure` runs, else one
+/// per producer snapshot, else computed now.
 pub fn context(root: &Path) -> Value {
+    if let Some(shared) = run_context::shared(root) {
+        return shared;
+    }
     RUN_SNAPSHOT.with(|slot| {
         let mut slot = slot.borrow_mut();
         match slot.as_mut().filter(|snapshot| snapshot.root == root) {
@@ -180,6 +178,22 @@ pub fn record(
     Ok(())
 }
 
+/// Marks the sidecar of `path` as not evidence when it is bound to `context`:
+/// the sources changed while the run that wrote it was measuring.
+pub(crate) fn withdraw(path: &Path, context: &Value, changed: &[String]) -> Result<()> {
+    let sidecar = sidecar(path);
+    let shared::JsonRead::Loaded(mut meta) = shared::read_json(&sidecar) else {
+        return Ok(());
+    };
+    if &meta["context"] != context {
+        return Ok(());
+    }
+    meta["status"] = json!("source_changed");
+    meta["source_changed"] = json!(changed);
+    std::fs::write(sidecar, serde_json::to_vec_pretty(&meta)?)?;
+    Ok(())
+}
+
 pub fn validity(path: &Path, current_context: &Value) -> &'static str {
     let shared::JsonRead::Loaded(meta) = shared::read_json(&sidecar(path)) else {
         return "unverified";
@@ -204,6 +218,18 @@ pub fn validity(path: &Path, current_context: &Value) -> &'static str {
         return "stale";
     }
     "valid"
+}
+
+/// A Git repository that ignores `target/` and holds a `Cargo.lock`
+/// reading `before`: a project whose sources a test can change.
+#[cfg(test)]
+pub(crate) fn git_fixture() -> anyhow::Result<tempfile::TempDir> {
+    let root = tempfile::tempdir()?;
+    let init = crate::shared::run_command(root.path(), &["git", "init"])?;
+    anyhow::ensure!(init.status.success(), "git init failed");
+    std::fs::write(root.path().join(".gitignore"), "target/\n")?;
+    std::fs::write(root.path().join("Cargo.lock"), "before")?;
+    Ok(root)
 }
 
 #[cfg(test)]

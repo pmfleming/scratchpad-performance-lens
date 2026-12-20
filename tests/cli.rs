@@ -48,6 +48,8 @@ fn both_entrypoints_expose_catalog_and_telemetry_contracts() {
 #[test]
 fn project_code_metrics_uses_a_self_contained_git_history() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
+    // Artifacts land in target/analysis, which must not count as project sources.
+    std::fs::write(root.path().join(".gitignore"), "target/\n")?;
     std::fs::create_dir(root.path().join("src"))?;
     std::fs::write(root.path().join("src/main.rs"), "fn main() {}\n")?;
     for args in [

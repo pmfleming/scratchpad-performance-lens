@@ -377,6 +377,10 @@ Before its first producer, `measure` builds every probe it will launch with one
 takes the executables from Cargo's messages, records their SHA-256 and length
 in `measure_run.json`, and runs the bench executables directly with `--noplot`
 (Criterion's HTML and SVG plots are not drawn; its JSON output is unchanged).
+The provenance context (the hash of every tracked source and the measurement
+identity) is computed once per run and again at its end; a run whose sources
+changed in between says so in `measure_run.json` (`source_check`), withdraws its
+artifacts as evidence and exits nonzero.
 `--fail-on-slow` applies only to slowspots/search, and `--index-only` applies
 only to flamegraphs; the CLI rejects either flag when no selected producer can
 use it.

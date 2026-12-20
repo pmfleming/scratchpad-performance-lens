@@ -56,6 +56,9 @@ pub struct MeasureRunArtifact {
     /// Every executable the run built to launch, as Cargo reported it.
     #[serde(default)]
     pub executables: Vec<ExecutableIdentity>,
+    /// Whether the sources stayed as the run found them after its builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_check: Option<SourceCheck>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
@@ -185,4 +188,22 @@ pub struct ExecutableIdentity {
     pub path: String,
     pub sha256: String,
     pub length_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceStatus {
+    Unchanged,
+    /// The sources or measurement identity changed while the run measured:
+    /// nothing it wrote is evidence.
+    Changed,
+}
+
+/// The provenance context computed again at the end of the run and compared
+/// with the one the run's evidence is bound to.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+pub struct SourceCheck {
+    pub status: SourceStatus,
+    /// Top-level context fields that differ, such as `source_fingerprint`.
+    pub changed: Vec<String>,
 }

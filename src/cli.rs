@@ -361,9 +361,16 @@ fn measure(args: MeasureArgs) -> Result<()> {
             return Err(error);
         }
     }
-    let failures = crate::builds::with_run_builds(&config.project_root, || {
-        prebuild(&config, &selected, &options);
-        run_producers(&config, &selected, &options, &mut run_report)
+    let root = &config.project_root;
+    let failures = crate::builds::with_run_builds(root, || {
+        crate::provenance::with_run_context(root, || {
+            prebuild(&config, &selected, &options);
+            // Bind every producer's evidence to the sources as the builds left them.
+            crate::provenance::context(root);
+            let mut failures = run_producers(&config, &selected, &options, &mut run_report)?;
+            failures.extend(check_sources(&config, &selected, &mut run_report)?);
+            Ok::<_, anyhow::Error>(failures)
+        })
     })?;
     run_report.complete(failures.is_empty())?;
     if !failures.is_empty() {
@@ -395,6 +402,41 @@ fn prebuild(config: &LensConfig, selected: &[&ProducerSpec], options: &MeasureOp
         unique(&mut selected.iter().map(|producer| producer.benchmarks))
     };
     crate::builds::prebuild(&config.project_root, &probes, &benches);
+}
+
+/// Computes the run's context again; if the sources changed under the run,
+/// withdraws every artifact it wrote as evidence and returns why.
+fn check_sources(
+    config: &LensConfig,
+    selected: &[&ProducerSpec],
+    run_report: &mut run_report::RunReport,
+) -> Result<Option<String>> {
+    let Some(check) = crate::provenance::recheck_run_context(&config.project_root) else {
+        return Ok(None);
+    };
+    let changed = check.changed.clone();
+    run_report.source_check(check)?;
+    if changed.is_empty() {
+        return Ok(None);
+    }
+    let context = crate::provenance::context(&config.project_root);
+    for producer in selected {
+        let path = config.output_dir.join(producer.artifact);
+        crate::provenance::withdraw(&path, &context, &changed)?;
+    }
+    // Artifacts written into the project count as sources unless Git ignores them.
+    let hint = if config.output_dir.starts_with(&config.project_root) {
+        format!(
+            "; the output directory {} lies inside the project, so Git must ignore it",
+            config.output_dir.display()
+        )
+    } else {
+        String::new()
+    };
+    Ok(Some(format!(
+        "the sources changed during the run ({}); nothing it wrote is evidence{hint}",
+        changed.join(", ")
+    )))
 }
 
 /// Runs the producers in order and returns their failures.
@@ -586,18 +628,8 @@ mod tests {
     #[test]
     fn early_failure_cannot_restamp_old_partial_and_new_output_binds_post_run_inputs() -> Result<()>
     {
-        let root = tempfile::tempdir()?;
-        assert!(crate::shared::run_command(root.path(), &["git", "init"])?
-            .status
-            .success());
-        std::fs::write(root.path().join(".gitignore"), "target/\n")?;
-        std::fs::write(root.path().join("Cargo.lock"), "before")?;
-        let config = LensConfig {
-            project_name: "fixture".into(),
-            project_root: root.path().into(),
-            output_dir: root.path().join("target/analysis"),
-        };
-        std::fs::create_dir_all(&config.output_dir)?;
+        let root = crate::provenance::git_fixture()?;
+        let config = LensConfig::fixture(root.path());
         let path = config.output_dir.join("test.json");
         let old_context = provenance::context(root.path());
         std::fs::write(&path, r#"{"meta":{"probe_status":"partial"}}"#)?;
@@ -636,6 +668,35 @@ mod tests {
             provenance::validity(&path, &provenance::context(root.path())),
             "valid"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_source_edit_during_the_run_withdraws_its_evidence() -> Result<()> {
+        let root = crate::provenance::git_fixture()?;
+        let config = LensConfig::fixture(root.path());
+        let producer = ProducerSpec::new("test", "test.json", |_, _| Ok(()), &[]);
+        let mut report =
+            super::run_report::RunReport::start(&config.output_dir, "test", &[&producer])?;
+        let path = config.output_dir.join("test.json");
+        let (reason, context) = provenance::with_run_context(root.path(), || -> Result<_> {
+            let context = provenance::context(root.path());
+            std::fs::write(&path, "[]")?;
+            provenance::record(&config, "test.json", 0.0, &context, true)?;
+            assert!(super::check_sources(&config, &[&producer], &mut report)?.is_none());
+            assert_eq!(provenance::validity(&path, &context), "valid");
+            std::fs::write(root.path().join("Cargo.lock"), "edited during the run")?;
+            Ok((
+                super::check_sources(&config, &[&producer], &mut report)?,
+                context,
+            ))
+        })?;
+        assert!(reason.unwrap().contains("source_fingerprint"));
+        assert_eq!(provenance::validity(&path, &context), "failed");
+        report.complete(false)?;
+        let run: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(config.output_dir.join("measure_run.json"))?)?;
+        assert_eq!(run["source_check"]["status"], "changed");
         Ok(())
     }
 }

@@ -7,6 +7,7 @@ mod phases;
 mod process;
 mod producers;
 mod provenance;
+mod scoped;
 mod session_tools;
 mod shared;
 

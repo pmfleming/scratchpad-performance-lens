@@ -37,6 +37,16 @@ host/toolchain/environment, and lens executable fingerprint. The fingerprint is
 a deterministic change detector, not a security signature. Artifacts must match
 the current context and be no older than 24 hours to contribute evidence.
 
+Within one `measure` invocation the context is computed once, after the run's
+builds and before its first producer, and every producer's artifact, sidecar and
+Criterion run manifest is bound to it (the hash controls and condition readings
+still run before and after each producer). At the end of the run the context is
+computed again. If it differs, the sources or measurement identity changed while
+the run measured: `measure_run.json` records `source_check` with the fields that
+changed, every sidecar bound to the run's context is marked `source_changed`
+(so `validity` reports it failed), and the run exits nonzero. Artifacts written
+inside the project count as sources unless Git ignores them.
+
 A producer returning nonzero for a measured budget failure does not turn valid
 measurements into missing data. Partial capacity artifacts retain real samples;
 completeness and status are evaluated per sample. Execution/configuration errors,

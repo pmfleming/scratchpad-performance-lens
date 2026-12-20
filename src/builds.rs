@@ -31,19 +31,11 @@ thread_local! {
 /// Runs `work` with a build registry for `root`: executables built inside it
 /// are built once and reused, and the target directory is asked once.
 pub(crate) fn with_run_builds<T>(root: &Path, work: impl FnOnce() -> T) -> T {
-    struct Restore(Option<RunBuilds>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            RUN_BUILDS.with(|slot| slot.replace(self.0.take()));
-        }
-    }
-    let _restore = Restore(RUN_BUILDS.with(|slot| {
-        slot.replace(Some(RunBuilds {
-            root: root.to_owned(),
-            ..RunBuilds::default()
-        }))
-    }));
-    work()
+    let builds = RunBuilds {
+        root: root.to_owned(),
+        ..RunBuilds::default()
+    };
+    crate::scoped::with_value(&RUN_BUILDS, builds, work)
 }
 
 fn with_registry<T>(root: &Path, use_it: impl FnOnce(&mut RunBuilds) -> T) -> Option<T> {

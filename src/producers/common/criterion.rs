@@ -335,12 +335,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn benchmark_manifest_uses_post_command_context() -> anyhow::Result<()> {
-        let root = tempfile::tempdir()?;
-        assert!(crate::shared::run_command(root.path(), &["git", "init"])?
-            .status
-            .success());
-        std::fs::write(root.path().join(".gitignore"), "target/\n")?;
-        std::fs::write(root.path().join("Cargo.lock"), "before")?;
+        let root = crate::provenance::git_fixture()?;
         std::fs::create_dir(root.path().join("benches"))?;
         std::fs::write(
             root.path().join("benches/measurement_manifest.json"),

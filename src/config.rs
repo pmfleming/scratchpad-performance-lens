@@ -17,6 +17,19 @@ struct RawConfig {
 }
 
 impl LensConfig {
+    /// A configuration for project `root` writing to `root/target/analysis`,
+    /// which it creates.
+    #[cfg(test)]
+    pub(crate) fn fixture(root: &Path) -> Self {
+        let output_dir = root.join("target/analysis");
+        std::fs::create_dir_all(&output_dir).expect("fixture output directory");
+        Self {
+            project_name: "fixture".into(),
+            project_root: root.into(),
+            output_dir,
+        }
+    }
+
     pub fn load(path: Option<&Path>) -> Result<Self> {
         let raw = if let Some(path) = path {
             let path = path
