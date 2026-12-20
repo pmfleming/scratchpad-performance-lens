@@ -689,7 +689,9 @@ run, a reference or an A/B threshold reads it.
   1.10 (or was noisy), or whose referenced cases fell outside on one side for
   more than a quarter of them (and at least two), is repeated once after a
   quiet machine. Only the replacement is scored; if it shows the same, those
-  cases have been seen twice (the vote decides them).
+  cases have been seen twice (the vote decides them). A scenario whose failure is
+  already known is left out of the replacement: repeating it only waits out its
+  time limit again.
 - **Then the full check.** The cases left `changed`, `unresolved` or
   `new_failure` run once more as a normal partial run (exact-case selection,
   normal minima, windows and near-budget repeats, with their required

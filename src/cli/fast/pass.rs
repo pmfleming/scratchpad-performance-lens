@@ -158,14 +158,7 @@ impl Runner<'_> {
                 continue;
             };
             eprintln!("fast: {unit}'s first pass is quarantined ({reason}); repeating it once");
-            let cases: BTreeSet<String> = self
-                .outcome
-                .screen
-                .entries
-                .values()
-                .filter(|e| &e.unit == unit)
-                .map(|e| e.case_id.clone())
-                .collect();
+            let cases = self.outcome.screen.replaceable(unit);
             let replacement = self.pass(1, 1, &cases)?;
             let mine: Vec<(String, Observation)> = of_cases(&replacement.observations, &cases)
                 .cloned()

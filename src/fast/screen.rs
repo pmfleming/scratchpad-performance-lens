@@ -309,6 +309,23 @@ impl Screen {
         }
     }
 
+    /// The cases of `unit` a quarantine repeats: all but those whose failure
+    /// is already known (a known failure is not repeated: repeating it only
+    /// waits out its time limit again).
+    pub(crate) fn replaceable(&self, unit: &str) -> BTreeSet<String> {
+        let known: BTreeSet<&str> = self
+            .entries
+            .values()
+            .filter(|e| e.word() == Word::Known)
+            .map(|e| e.case_id.as_str())
+            .collect();
+        self.entries
+            .values()
+            .filter(|e| e.unit == unit && !known.contains(e.case_id.as_str()))
+            .map(|e| e.case_id.clone())
+            .collect()
+    }
+
     /// Cases to give the full check: every case with a flagged coordinate.
     pub(crate) fn flagged_cases(&self) -> BTreeSet<String> {
         self.entries
@@ -429,6 +446,10 @@ mod tests {
         assert!(
             screen.flagged_cases().is_empty(),
             "nor sent to the full check"
+        );
+        assert!(
+            screen.replaceable("u").is_empty(),
+            "nor repeated when its block is quarantined"
         );
     }
 
