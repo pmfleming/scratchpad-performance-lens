@@ -1,7 +1,12 @@
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
 
+/// An archived full promise run: its review records the run's scope.
 fn archive(path: &Path, mean: u64, other_health: &str) -> anyhow::Result<()> {
+    archive_scoped(path, mean, other_health, "full")
+}
+
+fn archive_scoped(path: &Path, mean: u64, other_health: &str, kind: &str) -> anyhow::Result<()> {
     fs::create_dir_all(path.join("performance"))?;
     fs::write(path.join("check.exit"), "0\n")?;
     let rows: Vec<_> = [
@@ -18,7 +23,9 @@ fn archive(path: &Path, mean: u64, other_health: &str) -> anyhow::Result<()> {
         })
     })
     .collect();
-    let report = json!({"scenarios": [
+    let report = json!({"meta": {"run_scope": {"run_id": "r", "tool": "promises", "kind": kind,
+        "gates_run": 1, "gates_total": if kind == "full" { 1 } else { 2 }, "carried": 0}},
+        "scenarios": [
         {"title": "Session Persistence Restore", "promise_health": "pass", "evidence": {"latency": rows}},
         {"title": "Other", "promise_health": other_health},
     ]});
@@ -77,6 +84,26 @@ fn both_entrypoints_compare_archives_and_enforce_opt_in_promise_gate() -> anyhow
         .output()?;
     assert!(tolerant.status.success());
     assert!(String::from_utf8_lossy(&tolerant.stdout).contains("Allowed latency regression: 2.00%"));
+    // A partial run, or an archive that does not record its scope, is refused.
+    for kind in ["partial", "unrecorded"] {
+        archive_scoped(&current, 90, "pass", kind)?;
+        if kind == "unrecorded" {
+            let file = current.join("performance/performance_review.json");
+            let mut report: Value = serde_json::from_slice(&fs::read(&file)?)?;
+            report.as_object_mut().unwrap().remove("meta");
+            fs::write(&file, report.to_string())?;
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_splens"))
+            .arg("compare-session-baseline")
+            .arg(&baseline)
+            .arg(&current)
+            .output()?;
+        assert!(!output.status.success(), "{kind}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("current archive"),
+            "{kind}"
+        );
+    }
     Ok(())
 }
 

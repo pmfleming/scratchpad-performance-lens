@@ -25,6 +25,15 @@ pub(crate) struct CompareSessionBaselineArgs {
 pub(crate) fn compare_session_baseline(args: CompareSessionBaselineArgs) -> Result<()> {
     let baseline = read_run(&args.baseline)?;
     let current = read_run(&args.current)?;
+    // Archives are judged on their own record: each must be a full run.
+    let archived = crate::baselines::scope::Against {
+        digest: None,
+        stored: None,
+    };
+    for (name, report) in [("baseline", &baseline), ("current", &current)] {
+        crate::baselines::scope::establish(report, &archived)
+            .with_context(|| format!("{name} archive"))?;
+    }
     let (report, accepted) = compare(
         &baseline,
         &current,

@@ -370,6 +370,20 @@ fn run_diagnostic(command: Command) -> Result<()> {
     }
 }
 
+/// The plan digest a full `measure TOOL` of the project would have now: what
+/// a review must carry to stand for a full run of it.
+pub(crate) fn full_plan_digest(config: &LensConfig, tool: &str) -> Result<String> {
+    let options = MeasureOptions {
+        skip_bench: false,
+        fail_on_slow: false,
+        index_only: false,
+        scenarios: Vec::new(),
+    };
+    let request = crate::artifacts::selection_plan::SelectionRequest::default();
+    let (_, _, selected) = plan::resolve(tool, config, &options, &request)?;
+    Ok(selected.plan.digest)
+}
+
 fn validate(args: ConfigArgs) -> Result<()> {
     let config = LensConfig::load(args.config.as_deref())?;
     producers::validate_registry(&config.project_root)?;

@@ -16,6 +16,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod scope;
+
 #[derive(Debug, Args)]
 pub struct BaselineArgs {
     #[arg(long)]
@@ -23,6 +25,9 @@ pub struct BaselineArgs {
     /// Accepted snapshot; defaults to OUTPUT/baselines/accepted.json.
     #[arg(long)]
     baseline: Option<PathBuf>,
+    /// The run store that records the review's run [default: as measure].
+    #[arg(long)]
+    database: Option<PathBuf>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -93,7 +98,7 @@ fn read(path: &Path) -> Result<Snapshot> {
 
 pub fn accept(args: BaselineArgs) -> Result<()> {
     let config = LensConfig::load(args.config.as_deref())?;
-    let report = load_current(&config)?;
+    let report = load_current(&config, &args)?;
     ensure!(
         report.meta.noisy_sources.is_empty(),
         "noisy runs cannot be accepted or compared as baselines"
@@ -131,7 +136,7 @@ pub fn accept(args: BaselineArgs) -> Result<()> {
 
 pub fn compare(args: BaselineArgs) -> Result<()> {
     let config = LensConfig::load(args.config.as_deref())?;
-    let report = load_current(&config)?;
+    let report = load_current(&config, &args)?;
     ensure!(
         report.meta.noisy_sources.is_empty(),
         "noisy runs cannot be accepted or compared as baselines"
@@ -161,13 +166,29 @@ pub fn compare(args: BaselineArgs) -> Result<()> {
     Ok(())
 }
 
-fn load_current(config: &LensConfig) -> Result<PerformanceReviewArtifact> {
+/// The output directory's review, when its provenance is current and its
+/// run is a full run of the promises the run store records as such.
+fn load_current(config: &LensConfig, args: &BaselineArgs) -> Result<PerformanceReviewArtifact> {
     let path = config.output_dir.join("performance_review.json");
     ensure!(
         provenance::validity(&path, &provenance::context(&config.project_root)) == "valid",
         "review must have current verified provenance"
     );
-    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+    let review: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+    let database = crate::store::resolve(
+        args.database.as_deref(),
+        crate::config::database(args.config.as_deref())?.as_deref(),
+    )?;
+    let digest = |tool: &str| crate::cli::full_plan_digest(config, tool);
+    let stored = |run_id: &str| scope::stored_run(&database, run_id);
+    scope::establish(
+        &review,
+        &scope::Against {
+            digest: Some(&digest),
+            stored: Some(&stored),
+        },
+    )?;
+    Ok(serde_json::from_value(review)?)
 }
 
 /// Compares `scenarios` with the accepted baseline. A promise a partial run
@@ -479,10 +500,16 @@ mod tests {
         })).map_err(Into::into)
     }
 
+    /// Writes `report` as the review of run `r1`, a full `measure promises`
+    /// the run store records, with current provenance.
     fn publish(config: &LensConfig, report: &PerformanceReviewArtifact) -> Result<()> {
+        let mut review = serde_json::to_value(report)?;
+        review["meta"]["run_scope"] = json!({"run_id": "r1", "tool": "promises", "kind": "full",
+            "plan_digest": crate::cli::full_plan_digest(config, "promises")?, "gates_run": 0,
+            "gates_total": 0, "carried": 0, "evaluated_promises": [], "request": {}, "directory": "runs/r1"});
         fs::write(
             config.output_dir.join("performance_review.json"),
-            serde_json::to_vec(report)?,
+            serde_json::to_vec(&review)?,
         )?;
         provenance::record(
             config,
@@ -492,10 +519,36 @@ mod tests {
             true,
         )
     }
+    /// A project with an empty inventory and a run store (named by the
+    /// config file) recording run `r1` as a finished full run of it.
+    fn record_full_run(root: &Path, config_file: &Path) -> Result<()> {
+        fs::create_dir_all(root.join("benches"))?;
+        fs::write(root.join("benches/measurement_manifest.json"), "{}")?;
+        let text = fs::read_to_string(config_file)?;
+        fs::write(config_file, format!("{text}database = 'perf.db'\n"))?;
+        let config = LensConfig::load(Some(config_file))?;
+        let digest = crate::cli::full_plan_digest(&config, "promises")?;
+        let store = crate::store::Store::open(&root.join("perf.db"))?;
+        store.execute(
+            "INSERT INTO project(project_id, name, first_seen_path) VALUES('p', 'p', '/p')",
+            Vec::new(),
+        )?;
+        store.execute(
+            &format!("INSERT INTO run(run_id, project_id, lens_version, command, arguments, selection, purpose, provenance, started_at, status, kind, plan_digest) VALUES('r1', 'p', '0', 'measure', '[]', 'promises', 'measure', 'recorded', 1.0, 'running', 'full', '{digest}')"),
+            Vec::new(),
+        )?;
+        store.execute(
+            "UPDATE run SET status = 'completed' WHERE run_id = 'r1'",
+            Vec::new(),
+        )?;
+        Ok(())
+    }
+
     fn args(path: &Path) -> BaselineArgs {
         BaselineArgs {
             config: Some(path.to_owned()),
             baseline: None,
+            database: None,
         }
     }
 
@@ -511,6 +564,7 @@ mod tests {
                 root.path()
             ),
         )?;
+        record_full_run(root.path(), &path)?;
         let config = LensConfig::load(Some(&path))?;
         fs::create_dir_all(&config.output_dir)?;
         assert!(accept(args(&path)).is_err());

@@ -373,7 +373,19 @@ splens compare-baseline --config splens.toml
 ```
 
 Both commands accept `--baseline PATH`; the default is
-`OUTPUT/baselines/accepted.json`. Acceptance archives the previous snapshot and
+`OUTPUT/baselines/accepted.json`. Both refuse a review whose run they cannot
+establish as a full run of the promises: the review must record its run's scope
+(`meta.run_scope`, written by `measure` since partial runs exist; older reviews
+record none and are refused), the run must be `full`, of `promises`, `all` or
+`all-with-flamegraphs`, carry no rows from other runs, have run every gate and
+evaluated every promise, its plan digest must be that of a full run of the
+project as it is now, and the run store (`--database`, else as `measure`) must
+record that run as a finished full run with the same digest. So a subset edited
+to claim "1 of 1 gates" fails the digest, and a review assembled from
+complementary partial runs fails the store. `compare-session-baseline` judges
+both archives on their own record (full, nothing carried, every gate run, every
+promise evaluated): archives written before runs recorded their scope are
+refused. Acceptance archives the previous snapshot and
 requires complete real coverage. A measured budget failure can be accepted as an
 observation without waiving its limit. Snapshots bind their contents and preserve
 revision, environment, workload, fixture, backing and scope. Comparisons refuse
