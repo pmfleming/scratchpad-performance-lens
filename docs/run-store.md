@@ -184,6 +184,7 @@ per span kind and run), `promise_history` (each promise's outcome over runs).
 | Question | Result |
 |---|---|
 | STRICT tables, CHECK constraints | work; an integer is converted to TEXT in a TEXT column as SQLite does |
+| A TEXT primary key of a STRICT table | refuses NULL, though the declaration (and so TursoBench's `describe`) shows it nullable |
 | Foreign keys | enforced once `PRAGMA foreign_keys = ON` on the connection |
 | Triggers with `RAISE(ABORT)` and a `WHEN` subquery | work (always on in 0.8.3); a refused statement inside a transaction leaves the transaction usable |
 | Unique and partial unique indexes, `ON CONFLICT DO NOTHING` | work |

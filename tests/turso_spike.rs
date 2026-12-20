@@ -313,3 +313,10 @@ fn every_turso_crate_is_locked_at_the_version_its_peers_share() {
     }
     assert!(turso >= 2, "turso and turso_core are locked");
 }
+
+#[test]
+fn a_text_primary_key_of_a_strict_table_refuses_null() {
+    let (_directory, _database, connection) = store();
+    let refused = run(&connection, "INSERT INTO run VALUES(NULL, 'running')");
+    assert!(refused.is_err(), "a NULL key is refused: {refused:?}");
+}
