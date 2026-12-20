@@ -9,6 +9,7 @@ use serde_json::json;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+mod controls;
 mod partial;
 mod plan;
 mod run_report;

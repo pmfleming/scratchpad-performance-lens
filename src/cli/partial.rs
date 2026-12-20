@@ -31,9 +31,10 @@ pub(super) fn outcomes(place: &Place, ended: &Ended<'_>) -> Option<PartialOutcom
     }
     let scope = place.review_scope();
     let review = review(place);
-    let last_full = Store::open_existing(ended.store)
-        .ok()
-        .and_then(|store| last_full(&store, place).ok())
+    let store = Store::open_existing(ended.store).ok();
+    let last_full = store
+        .as_ref()
+        .and_then(|store| last_full(store, place).ok())
         .unwrap_or_default();
     let gates = gates(place, review.as_ref().ok(), &last_full);
     let mut outcomes = PartialOutcomes {
@@ -47,7 +48,7 @@ pub(super) fn outcomes(place: &Place, ended: &Ended<'_>) -> Option<PartialOutcom
             .map(|review| review.summary.unique_failing_gates.clone())
             .unwrap_or_default(),
         comparison: comparison(review.as_ref().ok(), place),
-        controls: Vec::new(),
+        controls: controls(place, store.as_ref()),
         review_error: review.as_ref().err().map(|error| format!("{error:#}")),
         status: PartialStatus::default(),
     };
@@ -57,6 +58,31 @@ pub(super) fn outcomes(place: &Place, ended: &Ended<'_>) -> Option<PartialOutcom
         .unwrap_or_default();
     outcomes.status = status(&outcomes, &noisy, ended);
     Some(outcomes)
+}
+
+/// The run's controls against their references; unchecked without a store.
+fn controls(
+    place: &Place,
+    store: Option<&Store>,
+) -> Vec<crate::artifacts::partial_outcomes::ControlCheck> {
+    let cases: Vec<String> = place
+        .selected
+        .iter()
+        .flat_map(|selected| &selected.resolution.dispositions)
+        .filter(|d| d.control)
+        .map(|d| d.case_id.clone())
+        .collect();
+    match store {
+        Some(store) => super::controls::check(store, &place.run_id, &cases),
+        None => cases
+            .into_iter()
+            .map(|case_id| crate::artifacts::partial_outcomes::ControlCheck {
+                case_id,
+                status: "unchecked".into(),
+                detail: "no run store".into(),
+            })
+            .collect(),
+    }
 }
 
 /// The review of the run's own directory, under its scope.
@@ -381,7 +407,7 @@ fn markdown(outcomes: &PartialOutcomes) -> String {
     );
     text.push_str("\n## Controls\n\n");
     if outcomes.controls.is_empty() {
-        text.push_str("No control ran: the project declares none.\n");
+        text.push_str("No control ran beside the selection.\n");
     }
     for control in &outcomes.controls {
         let _ = writeln!(

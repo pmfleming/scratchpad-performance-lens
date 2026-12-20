@@ -146,6 +146,18 @@ with its reason, and writes them to the run store before anything is built
   (equal promise, axis, case, workload, contract and scope), under the same
   rule (more than 20% and non-overlapping ranges), naming the reference gates
   it did not compare (`baseline_comparison.not_compared`).
+- **Controls.** A partial run also measures the cases the project declares
+  controls (`control`, `control_parameters`; none is invented when none is
+  declared, and the plan and outcomes say so). Each is compared with the latest
+  finished full run in the run store with the same machine identity
+  (`env_id`) and the same definition of the case: a Criterion control by its
+  mean and mean interval, a probe control by the median and range of its
+  repetitions at each workload. It has drifted when it differs by more than
+  20% either way and the ranges do not overlap (the regression rule, both
+  ways); a control that measured nothing counts as drifted. A drifted control
+  means the machine differs or the change reaches further than the selection
+  claims: the run's comparisons are unusable (status 3). A control without a
+  reference is reported `unchecked` and decides nothing.
 - **Exit status of a partial run:**
 
   | Status | Meaning |
