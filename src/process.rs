@@ -27,7 +27,7 @@ pub(crate) fn run_watched(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command.spawn()?;
+    let mut child = when_not_busy(|| command.spawn())?;
     let result = wait(&mut child, timeout, stop);
     let stopped = matches!(result, Ok(Ended::Stopped));
     if let Ok(Ended::Exited(status)) = result {
@@ -90,4 +90,24 @@ pub(crate) fn text(command: &mut Command) -> Option<String> {
 pub(crate) fn bytes(command: &mut Command) -> Option<Vec<u8>> {
     let output = command.output().ok()?;
     output.status.success().then_some(output.stdout)
+}
+
+/// Runs `start` again while it fails because the executable is still open
+/// for writing elsewhere (`ETXTBSY`): a script written a moment ago can be
+/// held open by another thread's child process until that child execs. Up
+/// to about a second; any other error is returned at once.
+pub(crate) fn when_not_busy<T>(
+    mut start: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    const TEXT_FILE_BUSY: i32 = 26;
+    let mut tries = 0;
+    loop {
+        match start() {
+            Err(error) if error.raw_os_error() == Some(TEXT_FILE_BUSY) && tries < 100 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            other => return other,
+        }
+    }
 }

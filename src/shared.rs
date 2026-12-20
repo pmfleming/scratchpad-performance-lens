@@ -171,10 +171,9 @@ pub fn flamegraph_json(config: &FlamegraphConfig, output_dir: &Path, issue: Opti
 
 pub fn run_command(project_root: &Path, args: &[&str]) -> Result<std::process::Output> {
     let (program, rest) = args.split_first().context("empty command")?;
-    Command::new(program)
-        .args(rest)
-        .current_dir(project_root)
-        .output()
+    let mut command = Command::new(program);
+    command.args(rest).current_dir(project_root);
+    crate::process::when_not_busy(|| command.output())
         .with_context(|| format!("failed to run {}", args.join(" ")))
 }
 

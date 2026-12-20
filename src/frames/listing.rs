@@ -10,13 +10,14 @@ use std::process::{Command, Stdio};
 pub(crate) fn list(executable: &Executable, root: &Path) -> Result<Vec<String>> {
     // Criterion writes nothing in list mode; both paths point at a sink so
     // that a bench which did would not write into the project.
-    let output = Command::new(&executable.path)
+    let mut command = Command::new(&executable.path);
+    command
         .args(["--bench", "--list"])
         .current_dir(root)
         .env("CRITERION_HOME", std::env::temp_dir().join("splens-list"))
         .env("SCRATCHPAD_EDITOR_FRAMES_REPORT", "/dev/null")
-        .stdin(Stdio::null())
-        .output()
+        .stdin(Stdio::null());
+    let output = crate::process::when_not_busy(|| command.output())
         .with_context(|| format!("listing {}", executable.path.display()))?;
     ensure!(
         output.status.success(),
