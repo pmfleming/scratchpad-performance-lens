@@ -1,5 +1,6 @@
 pub mod capacity_report;
 pub mod measure_run;
+pub mod partial_outcomes;
 pub mod performance_review;
 pub mod selection_plan;
 
@@ -49,6 +50,12 @@ pub(crate) fn export_schemas(output: &Path) -> Result<()> {
             serde_json::to_value(schemars::schema_for!(
                 capacity_report::CapacityReportArtifact
             ))?,
+        ),
+        (
+            partial_outcomes::SCHEMA_ID,
+            partial_outcomes::SCHEMA_FILE,
+            "runs/<run-id>/partial-outcomes.json",
+            serde_json::to_value(schemars::schema_for!(partial_outcomes::PartialOutcomes))?,
         ),
         (
             selection_plan::SCHEMA_ID,

@@ -7,6 +7,7 @@
 //!   can be read as this run's.
 //! - Capacity and resource producers run the selected scenarios (fixture
 //!   groups are whole by selection).
+use crate::artifacts::selection_plan::{RunKind, RunScope};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -86,8 +87,44 @@ fn escape(text: &str) -> String {
     escaped
 }
 
+/// What the review of the run in progress may claim: the run's scope and
+/// the gates it did not run.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReviewScope {
+    pub(crate) scope: RunScope,
+    pub(crate) not_run: BTreeSet<String>,
+    /// The accepted baseline of the output directory (a partial run writes
+    /// elsewhere but compares with it).
+    pub(crate) baseline: Option<PathBuf>,
+}
+
+impl ReviewScope {
+    pub(crate) fn partial(&self) -> bool {
+        self.scope.kind == RunKind::Partial
+    }
+
+    /// Whether the run evaluates `promise`.
+    pub(crate) fn evaluates(&self, promise: &str) -> bool {
+        !self.partial() || self.scope.evaluated_promises.iter().any(|p| p == promise)
+    }
+}
+
 thread_local! {
     static ACTIVE: RefCell<Option<Rc<Active>>> = const { RefCell::new(None) };
+    static SCOPE: RefCell<Option<Rc<ReviewScope>>> = const { RefCell::new(None) };
+}
+
+/// Runs `work` with `scope` as the run's review scope.
+pub(crate) fn with_scope<T>(scope: Option<ReviewScope>, work: impl FnOnce() -> T) -> T {
+    match scope {
+        Some(scope) => crate::scoped::with_value(&SCOPE, Rc::new(scope), work),
+        None => work(),
+    }
+}
+
+/// The review scope of the run in progress, if it resolved one.
+pub(crate) fn review_scope() -> Option<Rc<ReviewScope>> {
+    SCOPE.with(|slot| slot.borrow().clone())
 }
 
 /// Runs `work` with `active` as the run's selection.

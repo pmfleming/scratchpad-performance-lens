@@ -7,7 +7,7 @@
 use super::{plan, selected_producers, MeasureOptions, ProducerSpec};
 use crate::artifacts::selection_plan::{RunKind, RunScope, SelectionRequest};
 use crate::config::LensConfig;
-use crate::selection::active::Active;
+use crate::selection::active::{Active, ReviewScope};
 use crate::selection::{Project, Selected};
 use crate::store::writer::Planned;
 use anyhow::Result;
@@ -55,6 +55,8 @@ pub(super) struct Place {
     /// The configuration producers use: the output directory is the run's
     /// own for a partial run.
     pub(super) config: LensConfig,
+    /// The configuration as given: the output directory's root.
+    pub(super) root: LensConfig,
     /// The run's own directory.
     pub(super) directory: PathBuf,
     pub(super) producers: Vec<&'static ProducerSpec>,
@@ -117,6 +119,7 @@ pub(super) fn prepare(
         kind,
         tool: tool.to_owned(),
         config: run_config,
+        root: config.clone(),
         directory,
         producers,
         selected,
@@ -155,6 +158,22 @@ impl Place {
         }
     }
 
+    /// What the run's review may claim, when the run resolved a selection.
+    pub(super) fn review_scope(&self) -> Option<ReviewScope> {
+        let selected = self.selected.as_ref()?;
+        Some(ReviewScope {
+            scope: self.scope(),
+            not_run: selected
+                .plan
+                .gates
+                .iter()
+                .filter(|gate| !gate.run)
+                .map(|gate| gate.id.clone())
+                .collect(),
+            baseline: Some(crate::baselines::default_path(&self.root)),
+        })
+    }
+
     /// The run's id and resolved selection, for the run store.
     pub(super) fn planned(&self) -> Planned {
         Planned {
@@ -191,24 +210,38 @@ impl Place {
         ))
     }
 
-    /// Ends a run: a partial run's last line of output is its gate count,
-    /// after any error.
-    pub(super) fn finish(&self, result: Result<()>) -> Result<()> {
+    /// Ends a run. A partial run reports why it ends as it does, then its
+    /// gate count as its last line of output, and exits with its outcomes'
+    /// status (1 when it ended before them); a full run ends as before.
+    pub(super) fn finish(
+        &self,
+        result: Result<()>,
+        partial: Option<&crate::artifacts::partial_outcomes::PartialOutcomes>,
+    ) -> Result<()> {
         let Some(line) = self.partial_line() else {
             return result;
         };
-        let failed = result.err();
-        if let Some(error) = &failed {
+        if let Err(error) = &result {
             eprintln!("error: {error:#}");
         }
+        let code = match partial {
+            Some(outcomes) => {
+                for reason in &outcomes.status.reasons {
+                    eprintln!("{reason}");
+                }
+                outcomes.status.exit_code
+            }
+            None => i32::from(result.is_err()),
+        };
+        println!("Run directory: {}", self.directory.display());
         println!("{line}");
-        match failed {
-            None => Ok(()),
-            Some(_) => Err(anyhow::Error::new(ExitStatus {
-                code: 1,
-                message: String::new(),
-            })),
+        if code == 0 {
+            return Ok(());
         }
+        Err(anyhow::Error::new(ExitStatus {
+            code,
+            message: String::new(),
+        }))
     }
 
     /// `PARTIAL: n of m gates run`, a partial run's last line of output.

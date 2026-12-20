@@ -168,3 +168,6 @@ pub(crate) fn exit_on_usage(result: Result<()>) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod replay;

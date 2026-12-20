@@ -45,9 +45,14 @@ pub struct PerformanceReviewMeta {
     pub source_artifacts: Vec<SourceArtifactStatus>,
     pub scenario_model: String,
     pub probe_classes: BTreeMap<String, ProbeClass>,
+    /// What the run that wrote the review measured: full or partial, its gate
+    /// count, and the promises it can evaluate. Absent in reviews written
+    /// outside a `measure` run or before runs recorded it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_scope: Option<crate::artifacts::selection_plan::RunScope>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema, Serialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 pub struct SourceArtifactStatus {
     pub id: String,
     pub path: String,
@@ -97,6 +102,13 @@ pub struct PromiseHealthSummary {
     pub at_risk: usize,
     pub fail: usize,
     pub unmeasured: usize,
+    /// Promises a partial run did not evaluate.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub not_evaluated: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Deserialize, JsonSchema, Serialize)]
@@ -142,6 +154,10 @@ pub enum PromiseHealth {
     AtRisk,
     Fail,
     Unmeasured,
+    /// A partial run did not select every case the promise rests on: it says
+    /// nothing about the promise. Distinct from `unmeasured` (attempted,
+    /// evidence missing or unusable).
+    NotEvaluated,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -274,4 +290,7 @@ pub struct BaselineComparison {
     pub compared_measurements: usize,
     pub regressed_measurements: Vec<String>,
     pub worst_ratio: Option<f64>,
+    /// Gates of the reference a partial run did not measure, so did not compare.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_compared: Vec<String>,
 }

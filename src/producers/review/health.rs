@@ -268,5 +268,8 @@ pub(super) fn scenario_opportunities(
         PromiseHealth::Pass => {
             vec!["Promise health is currently passing; keep the evidence fresh.".to_string()]
         }
+        PromiseHealth::NotEvaluated => {
+            vec!["Run every case of this promise (or a full run) to evaluate it.".to_string()]
+        }
     }
 }

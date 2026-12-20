@@ -96,6 +96,17 @@ run`. `measure_run.json` records the run's `run_scope` (kind, plan digest, gate
 count, the request). `--require-full` refuses a partial selection with status 4
 before anything is built.
 
+A partial run's review reports every promise it did not evaluate as
+`not_evaluated` and every gate it did not run as `not_run` (distinct from
+`unmeasured`). It writes `partial-outcomes.json` and `partial-outcomes.md` to its
+directory: the count first, its verdicts, every gate not run beside the latest
+full run's verdict, the comparison with the accepted baseline over what both
+measured, and its exit status with the reasons: 0 every selected gate passed and
+none regressed; 1 a gate failed or regressed or a producer failed; 2 usage; 3 the
+measurement cannot decide (unmeasured or uncertain gates, noise, drifted
+controls, changed sources); 4 `--require-full` on a partial selection. Full runs
+keep their exit statuses. See [Measurement integrity](docs/measurement-integrity.md#partial-runs).
+
 
 ```console
 splens plan promises --promise many_tabs --config splens.toml

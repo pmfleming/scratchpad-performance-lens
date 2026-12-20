@@ -1,5 +1,6 @@
 mod coverage;
 pub(crate) mod dependencies;
+pub(crate) mod evaluate;
 mod evidence;
 mod health;
 mod inventory;
@@ -19,26 +20,23 @@ pub fn describe_promises(root: &std::path::Path, output: &std::path::Path) -> Re
 #[cfg(test)]
 mod scale_tests;
 
-use super::common::{mean_ms, scenarios_array, valid_frame, values_array, AnalysisInputs};
-use super::flamegraphs::fallback_flamegraphs;
+use super::common::{mean_ms, scenarios_array, valid_frame};
 use super::render::render_performance_review;
-use crate::artifacts::capacity_report::{CapacityReportArtifact, CapacityScenario};
+use crate::artifacts::capacity_report::CapacityScenario;
 use crate::artifacts::performance_review::{
-    CoverageStatus, MeasurementClassSummary, MeasurementSplit, PerformanceReviewArtifact,
-    PerformanceReviewMeta, PerformanceReviewScenario, PerformanceReviewSummary, Presentation,
-    PromiseHealth, PromiseHealthSummary, PromiseRegistryEntry, ScaleCheckStatus, ScenarioEvidence,
+    CoverageStatus, MeasurementClassSummary, MeasurementSplit, PerformanceReviewScenario,
+    PromiseHealth, ScaleCheckStatus, ScenarioEvidence,
 };
 use crate::cli::MeasureOptions;
 use crate::config::LensConfig;
 use crate::shared;
-use anyhow::{Context, Result};
-use evidence::{
-    over_budget_latency, payload_synthetic, resource_contract_failed, review_row_matches,
-    source_status, unique_rows,
-};
+use anyhow::Result;
+use evidence::{over_budget_latency, resource_contract_failed, review_row_matches};
 use health::{promise_health, scale_checks, scenario_gaps, scenario_opportunities};
 pub use inventory::validate as validate_registry;
-use registry::{probe_classes, promised_scale_payload, review_scenarios, ReviewScenario};
+#[cfg(test)]
+use registry::review_scenarios;
+use registry::{promised_scale_payload, ReviewScenario};
 use serde_json::{json, Value};
 
 /// What each promise rests on, as `(promise, role, kind, key)`; see
@@ -52,232 +50,25 @@ pub(crate) fn required_probe_scenarios(capacity: bool) -> std::collections::BTre
     dependencies::probe_scenarios(capacity)
 }
 pub fn performance_review(config: &LensConfig, _options: MeasureOptions) -> Result<()> {
-    let inputs = AnalysisInputs::new(config);
-    let slowspots = inputs.read("slowspots.json", json!([]));
-    let search = inputs.read("search_speed.json", json!([]));
-    let capacity = serde_json::from_value::<CapacityReportArtifact>(inputs.read(
-        "capacity_report.json",
-        serde_json::to_value(CapacityReportArtifact::default())?,
-    ))
-    .context("capacity_report.json has an incompatible capacity schema")?;
-    validate_registry(&config.project_root)?;
-    let resources = inputs.read("resource_profiles.json", json!({"scenarios": []}));
-    let flamegraphs = inputs.read(
-        "flamegraphs.json",
-        fallback_flamegraphs(&config.output_dir.join("flamegraphs")),
-    );
-    let speed_report = inputs.read("speed_efficiency_report.json", json!({}));
-    let frame_metrics = inputs.read("frame_metrics.json", json!({"scenarios": []}));
-    let workflows = inputs.read("search_workflow_metrics.json", json!({"scenarios": []}));
-    let frames = frame_rows(&frame_metrics);
-    let latency_rows = unique_rows(
-        values_array(&slowspots)
-            .iter()
-            .chain(values_array(&search))
-            .chain(scenarios_array(&workflows))
-            .cloned()
-            .chain(frames.iter().cloned())
-            .collect(),
-    );
-    let capacity_rows = capacity.scenarios;
-    let resource_rows = scenarios_array(&resources);
-    let capacity_synthetic = capacity.meta.synthetic;
-    let resources_synthetic = payload_synthetic(&resources);
-    let scenarios = review_scenarios();
-    let mut scenario_payload: Vec<_> = scenarios
-        .iter()
-        .map(|scenario| {
-            build_review_scenario(
-                scenario,
-                &latency_rows,
-                &capacity_rows,
-                resource_rows,
-                values_array(&flamegraphs),
-                capacity_synthetic,
-                resources_synthetic,
-            )
-        })
-        .collect();
-    let source_artifacts = source_status(config, &inputs.context);
-    let noisy_sources: Vec<String> = source_artifacts
-        .iter()
-        .filter(|source| source.available && noise::is_measurement_source(&source.id))
-        .filter_map(|source| {
-            let path = std::path::Path::new(&source.path);
-            let meta =
-                shared::read_json(&crate::provenance::sidecar(path)).into_value_or(json!({}));
-            (meta["measurement_quality"]["status"] == "noisy").then(|| source.id.clone())
-        })
-        .collect();
-    let latency_sources = [
-        ("slowspots", values_array(&slowspots)),
-        ("search_speed", values_array(&search)),
-        ("frame_metrics", frames.as_slice()),
-        ("search_workflows", scenarios_array(&workflows)),
-    ];
-    let mut observed_noisy_sources = std::collections::BTreeSet::new();
-    for (definition, scenario) in scenarios.iter().zip(&mut scenario_payload) {
-        let relevant = noise::relevant_sources(
-            definition,
-            &noisy_sources,
-            &latency_sources,
-            &capacity_rows,
-            resource_rows,
-        );
-        if relevant.is_empty() {
-            crate::baselines::annotate(config, &inputs.context, std::slice::from_mut(scenario))?;
-        } else {
-            observed_noisy_sources.extend(relevant.iter().map(|s| s.to_string()));
-            noise::flag(scenario, &relevant);
-        }
-    }
-    let noisy_sources = observed_noisy_sources.into_iter().collect();
-    let target_promises: Vec<_> = scenarios
-        .iter()
-        .map(|scenario| scenario.promise.to_string())
-        .collect();
-    let promise_registry: Vec<_> = scenarios
-        .iter()
-        .map(|scenario| PromiseRegistryEntry {
-            scenario_id: scenario.id.to_string(),
-            title: scenario.title.to_string(),
-            promise: scenario.promise.to_string(),
-            scale_targets: promised_scale_payload(scenario),
-        })
-        .collect();
-    let covered = scenario_payload
-        .iter()
-        .filter(|row| row.coverage_status == CoverageStatus::Covered)
-        .count();
-    let thin = scenario_payload
-        .iter()
-        .filter(|row| row.coverage_status == CoverageStatus::Thin)
-        .count();
-    let missing = scenario_payload.len() - covered - thin;
-    let manifest: Value = serde_json::from_slice(&std::fs::read(
-        config
-            .project_root
-            .join("benches/measurement_manifest.json"),
-    )?)?;
-    let outcome_matrix = outcomes::matrix(&manifest, &latency_rows, &capacity_rows, resource_rows)?;
-    let mut unique_failing_gates: std::collections::BTreeSet<String> = outcome_matrix
-        .iter()
-        .filter(|r| r.verdict == "fail" && !r.shared_with.is_empty())
-        .map(|r| format!("{}/{}", r.kind, r.id))
-        .collect();
-    for (definition, row) in scenarios.iter().zip(&scenario_payload) {
-        for evidence in &row.evidence.latency {
-            let id = evidence["benchmark_key"].as_str().unwrap_or("");
-            if definition.benchmark_keys.contains(&id)
-                && crate::measurement_contract::eligible(id, &evidence["measurement_contract"])
-                && over_budget_latency(&evidence)
-            {
-                let kind = if manifest["probe_measurements"].get(id).is_some() {
-                    "probe_measurements"
-                } else {
-                    "criterion"
-                };
-                unique_failing_gates.insert(format!("{kind}/{id}"));
-            }
-        }
-        if !resources_synthetic {
-            for evidence in &row.evidence.resources {
-                if resource_contract_failed(evidence) {
-                    unique_failing_gates.insert(format!(
-                        "resource_budgets/{}",
-                        evidence["scenario"].as_str().unwrap_or("unknown")
-                    ));
-                }
-            }
-        }
-    }
-    let unique_failing_gates: Vec<_> = unique_failing_gates.into_iter().collect();
+    let (inputs, context) = evaluate::read(config)?;
+    let scope = crate::selection::active::review_scope();
+    let baseline = scope
+        .as_ref()
+        .and_then(|scope| scope.baseline.clone())
+        .unwrap_or_else(|| crate::baselines::default_path(config));
+    let annotate = |scenario: &mut PerformanceReviewScenario, evaluated: bool| {
+        crate::baselines::annotate(
+            &baseline,
+            &context,
+            std::slice::from_mut(scenario),
+            evaluated,
+        )
+    };
+    let artifact = evaluate::evaluate(&inputs, scope.as_deref(), &annotate)?;
     std::fs::write(
         config.output_dir.join("promise-outcomes.md"),
-        outcomes::markdown(&outcome_matrix),
+        outcomes::markdown(&artifact.outcome_matrix),
     )?;
-    let diagnostics = inputs.read("residency_ladder.json", json!(null));
-    let residency_diagnostics = if diagnostics.is_null() {
-        json!({"status":"missing","promise_eligible":false})
-    } else {
-        json!({"status":if diagnostics["complete"] == true {"complete"} else {"incomplete"},"promise_eligible":false,"source_context":diagnostics["source_context"],"groups":diagnostics["groups"],"gaps":diagnostics["gaps"]})
-    };
-    let artifact = PerformanceReviewArtifact {
-        residency_diagnostics,
-        outcome_matrix,
-
-        meta: PerformanceReviewMeta {
-            noisy_sources,
-            generated_from: "rust:performance_review".to_string(),
-            source_artifacts,
-            scenario_model: "scenario-first performance coverage".to_string(),
-            probe_classes: probe_classes(),
-        },
-        summary: PerformanceReviewSummary {
-            scenario_count: scenario_payload.len(),
-            covered_scenarios: covered,
-            thin_scenarios: thin,
-            missing_scenarios: missing,
-            coverage_gaps: scenario_payload.iter().map(|row| row.gaps.len()).sum(),
-            missing_scale_targets: scenario_payload
-                .iter()
-                .flat_map(|row| &row.scale_checks)
-                .filter(|check| !check.met)
-                .count(),
-            budget_misses: scenario_payload.iter().map(|row| row.budget_misses).sum(),
-            unique_failing_gate_count: unique_failing_gates.len(),
-            unique_failing_gates,
-            ceilings_reached: scenario_payload.iter().map(|row| row.ceilings_reached).sum(),
-            implementation_count: scenario_payload
-                .iter()
-                .map(|row| row.implementation_count)
-                .sum(),
-            ceiling_health_probes: capacity_rows.len(),
-            targeted_path_probes: latency_rows.len() + resource_rows.len(),
-            latency_rows: latency_rows.len(),
-            capacity_rows: capacity_rows.len(),
-            resource_rows: resource_rows.len(),
-            flamegraph_rows: values_array(&flamegraphs).len(),
-            promise_health: PromiseHealthSummary {
-                passing_but_regressed: scenario_payload.iter().filter(|row|row.promise_health == PromiseHealth::PassingButRegressed).count(),
-                pass: scenario_payload
-                    .iter()
-                    .filter(|row| row.promise_health == PromiseHealth::Pass)
-                    .count(),
-                at_risk: scenario_payload
-                    .iter()
-                    .filter(|row| row.promise_health == PromiseHealth::AtRisk)
-                    .count(),
-                fail: scenario_payload
-                    .iter()
-                    .filter(|row| row.promise_health == PromiseHealth::Fail)
-                    .count(),
-                unmeasured: scenario_payload
-                    .iter()
-                    .filter(|row| row.promise_health == PromiseHealth::Unmeasured)
-                    .count(),
-            },
-        },
-        promise_count: target_promises.len(),
-        target_promises,
-        promise_registry,
-        scenarios: scenario_payload,
-        opportunities: Vec::new(),
-        presentation: Presentation {
-            notes: vec![
-                "Lead with scenario coverage before raw dataset tables.".to_string(),
-                "Keep ceiling probes and targeted path probes visually separate: ceilings prove promise health; targeted paths validate changes.".to_string(),
-                "Keep latency, capacity, resources, and flamegraphs available as drill-down evidence.".to_string(),
-            ],
-            primary_view: "coverage_matrix".to_string(),
-            secondary_view: "scenario_drilldown".to_string(),
-        },
-        coordinated_triage: speed_report
-            .get("triage")
-            .and_then(Value::as_array)
-            .map(|rows| rows.iter().take(5).cloned().collect::<Vec<_>>())
-            .unwrap_or_default(),
-    };
     let payload = serde_json::to_value(&artifact)?;
     shared::write_visibility(
         &config.output_dir.join("performance_review.json"),
@@ -286,6 +77,7 @@ pub fn performance_review(config: &LensConfig, _options: MeasureOptions) -> Resu
         render_performance_review(&payload),
     )
 }
+
 // Only this report needs presentation aliases for raw frame evidence.
 fn frame_rows(payload: &Value) -> Vec<Value> {
     scenarios_array(payload)

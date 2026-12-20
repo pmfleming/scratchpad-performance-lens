@@ -13,7 +13,7 @@ fn outcome(promise: &str) -> Value {
 
 /// A project with Many Tabs' cases, a session fixture group that also holds
 /// a Session Persistence case, two search workflow keys and a control.
-fn project(control: bool) -> tempfile::TempDir {
+pub(super) fn project(control: bool) -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(root.path().join("benches")).unwrap();
     let mut capacity =

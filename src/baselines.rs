@@ -42,7 +42,7 @@ struct Snapshot {
     content_fingerprint: String,
 }
 
-fn default_path(config: &LensConfig) -> PathBuf {
+pub(crate) fn default_path(config: &LensConfig) -> PathBuf {
     config.output_dir.join("baselines/accepted.json")
 }
 
@@ -170,19 +170,26 @@ fn load_current(config: &LensConfig) -> Result<PerformanceReviewArtifact> {
     Ok(serde_json::from_slice(&std::fs::read(path)?)?)
 }
 
+/// Compares `scenarios` with the accepted baseline. A promise a partial run
+/// did not evaluate (`evaluated` false) is compared only where both measured,
+/// and its comparison names the reference gates not compared.
 pub(crate) fn annotate(
-    config: &LensConfig,
+    path: &Path,
     context: &Value,
     scenarios: &mut [PerformanceReviewScenario],
+    evaluated: bool,
 ) -> Result<()> {
-    let path = default_path(config);
     if !path.exists() {
         return Ok(());
     }
-    let baseline = read(&path)?;
+    let baseline = read(path)?;
     let current = snapshot(context, scenarios)?;
     for scenario in scenarios {
-        scenario.baseline_comparison = comparison(&baseline, &current, &scenario.id)?;
+        scenario.baseline_comparison = if evaluated {
+            comparison(&baseline, &current, &scenario.id)?
+        } else {
+            intersection(&baseline, &current, &scenario.id)?
+        };
         if scenario.baseline_comparison.status == RegressionStatus::Regressed
             && scenario.promise_health == PromiseHealth::Pass
         {
@@ -332,6 +339,64 @@ fn snapshot(context: &Value, scenarios: &[PerformanceReviewScenario]) -> Result<
     })
 }
 
+/// A partial run's comparison of `promise`: the observations both snapshots
+/// hold, under the same rule as [`comparison`]; the reference gates the run
+/// did not measure are named, not compared.
+fn intersection(before: &Snapshot, after: &Snapshot, promise: &str) -> Result<BaselineComparison> {
+    let mut result = BaselineComparison::default();
+    if before.environment != after.environment {
+        result.status = RegressionStatus::EnvironmentMismatch;
+        return Ok(result);
+    }
+    let prefix = format!("[{}", serde_json::to_string(promise)?);
+    let mut not_compared = std::collections::BTreeSet::new();
+    for (id, previous) in before
+        .observations
+        .iter()
+        .filter(|(id, _)| id.starts_with(&prefix))
+    {
+        let Some(value) = after.observations.get(id) else {
+            not_compared.insert(gate_of(id));
+            continue;
+        };
+        judge(&mut result, id, previous, value);
+    }
+    result.not_compared = not_compared.into_iter().collect();
+    result.status = if result.compared_measurements == 0 {
+        RegressionStatus::NoBaseline
+    } else if result.regressed_measurements.is_empty() {
+        RegressionStatus::Stable
+    } else {
+        RegressionStatus::Regressed
+    };
+    Ok(result)
+}
+
+/// The gate an observation key (`[promise, axis, id, ...]`) belongs to.
+fn gate_of(key: &str) -> String {
+    let parts: Vec<Value> = serde_json::from_str(key).unwrap_or_default();
+    let id = parts.get(2).and_then(Value::as_str).unwrap_or("unknown");
+    match parts.get(1).and_then(Value::as_str) {
+        Some("capacity") => format!("capacity_budgets/{id}"),
+        Some("resource") => format!("resource_budgets/{id}"),
+        _ => format!("latency/{id}"),
+    }
+}
+
+/// Counts one compared observation, and records it when it regressed.
+fn judge(result: &mut BaselineComparison, id: &str, previous: &Observation, value: &Observation) {
+    if previous.median > 0.0 && value.median / previous.median > 1.20 && value.low > previous.high {
+        result.regressed_measurements.push(id.to_owned());
+        result.worst_ratio = Some(
+            result
+                .worst_ratio
+                .unwrap_or(1.0)
+                .max(value.median / previous.median),
+        );
+    }
+    result.compared_measurements += 1;
+}
+
 fn comparison(before: &Snapshot, after: &Snapshot, promise: &str) -> Result<BaselineComparison> {
     let mut result = BaselineComparison::default();
     if before.environment != after.environment {
@@ -357,19 +422,7 @@ fn comparison(before: &Snapshot, after: &Snapshot, promise: &str) -> Result<Base
         return Ok(result);
     }
     for ((id, previous), (_, value)) in old.zip(new) {
-        if previous.median > 0.0
-            && value.median / previous.median > 1.20
-            && value.low > previous.high
-        {
-            result.regressed_measurements.push(id.to_owned());
-            result.worst_ratio = Some(
-                result
-                    .worst_ratio
-                    .unwrap_or(1.0)
-                    .max(value.median / previous.median),
-            );
-        }
-        result.compared_measurements += 1;
+        judge(&mut result, id, previous, value);
     }
     result.status = if result.regressed_measurements.is_empty() {
         RegressionStatus::Stable
@@ -463,7 +516,12 @@ mod tests {
         assert!(accept(args(&path)).is_err());
         let mut candidate = report(1.0)?;
         let context = provenance::context(root.path());
-        annotate(&config, &context, &mut candidate.scenarios)?;
+        annotate(
+            &super::default_path(&config),
+            &context,
+            &mut candidate.scenarios,
+            true,
+        )?;
         publish(&config, &candidate)?;
         accept(args(&path))?;
         compare(args(&path))?;
@@ -473,13 +531,23 @@ mod tests {
         candidate = report(3.0)?;
         publish(&config, &candidate)?;
         assert!(compare(args(&path)).is_err());
-        annotate(&config, &context, &mut candidate.scenarios)?;
+        annotate(
+            &super::default_path(&config),
+            &context,
+            &mut candidate.scenarios,
+            true,
+        )?;
         assert_eq!(
             candidate.scenarios[0].promise_health,
             PromiseHealth::PassingButRegressed
         );
         candidate.scenarios[0].promise_health = PromiseHealth::Fail;
-        annotate(&config, &context, &mut candidate.scenarios)?;
+        annotate(
+            &super::default_path(&config),
+            &context,
+            &mut candidate.scenarios,
+            true,
+        )?;
         assert_eq!(candidate.scenarios[0].promise_health, PromiseHealth::Fail);
         let mut after = snapshot(&context, &candidate.scenarios)?;
         for row in after.observations.values_mut() {

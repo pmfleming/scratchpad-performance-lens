@@ -167,6 +167,14 @@ impl RunWriter {
 
     /// Writes what remains of the finished run record `run` (whose file
     /// holds `bytes`) and seals the run.
+    /// Stores a file the run wrote outside its producers (a partial run's
+    /// outcomes) whole.
+    pub(crate) fn attach(&mut self, name: &str, bytes: &[u8]) {
+        self.attempt("store a run file", |store, state| {
+            record::file(store, &state.run_id, name, "artifact", bytes)
+        });
+    }
+
     pub(crate) fn finish(&mut self, run: &MeasureRunArtifact, bytes: &[u8]) {
         let began = Instant::now();
         let seconds = self.state.seconds;

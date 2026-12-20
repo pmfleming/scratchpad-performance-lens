@@ -122,6 +122,48 @@ with its reason, and writes them to the run store before anything is built
   partial run's last line of output is `PARTIAL: n of m gates run`.
 - **`--require-full`** refuses a partial selection with status 4 before
   anything is built; final checks pass it.
+- **Verdicts.** A gate a partial run did not run is `not_run`, distinct from
+  `unmeasured` (attempted, evidence missing or unusable). A promise is
+  evaluated only when it was requested and every case of its closure the tool
+  measures ran; any other promise is `not_evaluated` (typed: `promise_health`,
+  `outcome_matrix[].verdict`, `summary.promise_health.not_evaluated`). Selected
+  promises are reviewed by the same code on the same kind of evidence as in a
+  full run: a test replays every nonempty subset of the seven promises against
+  stored full runs and requires, for each evaluated promise, the very review
+  the full evaluation gives it (health, coverage, scale checks, missing ids,
+  evidence) and for each gate it ran the full verdict (both imported runs: 127
+  subsets, no difference). A real failure the run measured is reported even
+  for a case selected on its own.
+- **Outcomes.** A partial run writes `runs/<run-id>/partial-outcomes.json`
+  (schema `partial_outcomes`) and `.md`, whose first line states the count
+  ("12 of 60 gates run; 48 not run") and which list every gate not run beside
+  the latest full run's verdict, that run's id and start, in a separate column.
+  They are stored with the run. If the review cannot be evaluated the files say
+  why.
+- **Comparison.** A partial run compares with the output directory's accepted
+  baseline (it writes elsewhere but compares with the root's): an evaluated
+  promise as a full run does; any other over the observations both measured
+  (equal promise, axis, case, workload, contract and scope), under the same
+  rule (more than 20% and non-overlapping ranges), naming the reference gates
+  it did not compare (`baseline_comparison.not_compared`).
+- **Exit status of a partial run:**
+
+  | Status | Meaning |
+  |---|---|
+  | 0 | Every selected gate passed, none regressed against the accepted baseline, controls quiet. It says nothing about the gates not run. |
+  | 1 | A gate failed (its evidence in this run), a gate regressed, or a producer failed. A failure is reported even when the measurement is also unusable. |
+  | 2 | Usage or configuration error, before anything is built. |
+  | 3 | The measurement cannot decide: a run gate `unmeasured` or `uncertain` (an incomplete or timed-out launch among them), noisy controls, a drifted control, sources changed under the run, or no review. |
+  | 4 | `--require-full` and the selection is partial, before anything is built. |
+
+  A full run keeps today's meanings: 0 success, 1 a producer failed (as
+  before), 2 usage; and 4 is never possible for it. What changes for callers:
+  a `--scenario` run is now partial (its last line is `PARTIAL: …` and it ends
+  with the table above, so a scenario rerun whose gate is unmeasured or
+  uncertain ends with 3, not 0 or 1); `--scenario` misuse and the new
+  selection errors exit 2 (`--scenario` misuse exited 1). Scripts that read a
+  focused rerun's artifact at the root must read `runs/<run-id>/` (the
+  `run_scope.directory` of its `measure_run.json`, also printed in its output).
 
 ## Statistical contracts
 
