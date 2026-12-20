@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 mod execute;
+mod repeat;
 use execute::fresh_estimate_paths;
 
 pub(in crate::producers) fn run_benchmarks(
@@ -30,13 +31,9 @@ pub(in crate::producers) fn run_benchmarks(
     }
     execute::run_suites(project_root, suites, &[], label)
         .and_then(|()| {
-            execute::repeat_borderline(project_root, suites, started)?;
-            record_run(
-                project_root,
-                suites,
-                started,
-                provenance::context(project_root),
-            )
+            let repeats = repeat::repeat_borderline(project_root, suites, started)?;
+            let context = provenance::context(project_root);
+            record_suite_run(project_root, suites, started, context, &repeats)
         })
         .err()
         .map(|error| error.to_string())
@@ -101,7 +98,7 @@ pub(in crate::producers) fn collect_benchmarks(
                     "error": error.to_string(), "mean_ns": null, "budget_probe_ns": null})
             }
         };
-        rows.push(row);
+        rows.push(with_repeat(row, name, &manifests));
     }
     (rows, invalid)
 }
@@ -213,7 +210,18 @@ fn validate_run(
     Ok(())
 }
 
+#[cfg(test)]
 fn record_run(root: &Path, suites: &[&str], started: f64, context: Value) -> Result<()> {
+    record_suite_run(root, suites, started, context, &[])
+}
+
+fn record_suite_run(
+    root: &Path,
+    suites: &[&str],
+    started: f64,
+    context: Value,
+    repeats: &[(String, repeat::RepeatOutcome)],
+) -> Result<()> {
     let _span = crate::phases::start(PhaseKind::Provenance, "criterion run manifest");
     let directory = criterion_dir(root);
     let mut entries = serde_json::Map::new();
@@ -229,8 +237,12 @@ fn record_run(root: &Path, suites: &[&str], started: f64, context: Value) -> Res
         "benchmark run produced no fresh Criterion estimates"
     );
     validate_run(root, suites, &entries)?;
-    let manifest =
-        json!({"context": context, "finished_at": provenance::timestamp(), "entries": entries});
+    let repeats: serde_json::Map<_, _> = repeats
+        .iter()
+        .map(|(name, outcome)| Ok((name.clone(), serde_json::to_value(outcome)?)))
+        .collect::<Result<_>>()?;
+    let manifest = json!({"context": context, "finished_at": provenance::timestamp(),
+        "entries": entries, "near_budget_repeats": repeats});
     for suite in suites {
         std::fs::write(
             directory.join(format!("splens-{suite}.json")),
@@ -238,6 +250,17 @@ fn record_run(root: &Path, suites: &[&str], started: f64, context: Value) -> Res
         )?;
     }
     Ok(())
+}
+
+/// `row` with what the near-budget repeat of case `name` did, when it ran.
+fn with_repeat(mut row: Value, name: &str, manifests: &[Value]) -> Value {
+    if let Some(outcome) = manifests
+        .iter()
+        .find_map(|manifest| manifest["near_budget_repeats"].get(name))
+    {
+        row["near_budget_repeat"] = outcome.clone();
+    }
+    row
 }
 
 fn load_manifests(directory: &Path, suites: &[&str], current: &Value) -> Vec<Value> {
@@ -374,6 +397,19 @@ mod tests {
         assert_eq!(manifest["context"], provenance::context(root.path()));
         assert!(read_estimates(root.path(), &path, "custom/32", &["fixture"]).is_ok());
         Ok(())
+    }
+
+    #[test]
+    fn rows_carry_what_their_near_budget_repeat_did() {
+        let outcome = json!({"criterion_id":"a/1","status":"sample_size_not_honoured"});
+        let manifests = [
+            json!({"near_budget_repeats":{}}),
+            json!({"near_budget_repeats":{"a/1":outcome}}),
+        ];
+        let row = super::with_repeat(json!({"name":"a/1"}), "a/1", &manifests);
+        assert_eq!(row["near_budget_repeat"], outcome);
+        let row = super::with_repeat(json!({"name":"a/2"}), "a/2", &manifests);
+        assert!(row.get("near_budget_repeat").is_none());
     }
 
     #[test]

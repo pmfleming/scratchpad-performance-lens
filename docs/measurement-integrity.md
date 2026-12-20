@@ -302,7 +302,16 @@ failures but withhold a passing verdict for noisy evidence; baseline acceptance
 and comparison reject noisy runs. Near-budget capacity and resource scenarios
 (within 10%) get three independent launches. Search workflows combine repeated
 raw trials, and near-budget Criterion rows get a targeted 50-sample repeat with
-the first estimate archived. Resource trials that straddle a limit are uncertain,
+the first estimate archived. The repeat names the case by the exact id Criterion
+recorded in `benchmark.json` (`--exact`): a bare id is a regular expression to
+Criterion, and `tab_reorder_latency/1000` also selected `tab_reorder_latency/10000`.
+A group-level `sample_size` in the bench source wins over `--sample-size` in
+Criterion 0.8.2, so the samples the repeat took are read back from
+`sample.json`. The row's `near_budget_repeat` says what happened: `confirmed`
+(50 samples), `sample_size_not_honoured` (another count, such as the 10 that
+`frame_budget` and `promise_latency` groups force today) or `not_rerun`; only a
+confirmed repeat is a confirmed result. The run's Criterion manifest keeps the
+same record under `near_budget_repeats`. Resource trials that straddle a limit are uncertain,
 and scale proof cannot select only their fastest sample.
 
 ## Evolving project contracts
