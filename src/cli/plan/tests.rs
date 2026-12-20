@@ -92,13 +92,27 @@ fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_owned()).collect()
 }
 
+/// A request with `values` for the one flag `flag` (its field's name).
+fn request(flag: &str, values: &[&str]) -> SelectionRequest {
+    let mut request = SelectionRequest::default();
+    let field = match flag {
+        "promises" => &mut request.promises,
+        "gates" => &mut request.gates,
+        "tools" => &mut request.tools,
+        "tags" => &mut request.tags,
+        "scenarios" => &mut request.scenarios,
+        "cases" => &mut request.cases,
+        "benches" => &mut request.benches,
+        other => panic!("no flag {other} in these tests"),
+    };
+    *field = strings(values);
+    request
+}
+
 #[test]
 fn a_promise_selects_its_closure_and_what_runs_with_it() {
     let root = project(false);
-    let request = SelectionRequest {
-        promises: strings(&["many_tabs"]),
-        ..Default::default()
-    };
+    let request = request("promises", &["many_tabs"]);
     let plan = planned(root.path(), "promises", request).unwrap();
     assert_eq!(plan.kind, RunKind::Partial);
     assert_eq!(
@@ -151,10 +165,7 @@ fn flags_of_one_kind_unite_and_kinds_intersect() {
     assert_eq!(chosen(&plan, CaseDisposition::Selected).len(), 4);
     // Intersected with a tool, the promise is no longer complete: not evaluated.
     assert!(plan.promises.iter().all(|p| !p.evaluated));
-    let tagged = SelectionRequest {
-        tags: strings(&["tabs", "storage"]),
-        ..Default::default()
-    };
+    let tagged = request("tags", &["tabs", "storage"]);
     let plan = planned(root.path(), "promises", tagged).unwrap();
     assert_eq!(chosen(&plan, CaseDisposition::Selected).len(), 5);
     let exact = SelectionRequest {
@@ -173,10 +184,10 @@ fn flags_of_one_kind_unite_and_kinds_intersect() {
 #[test]
 fn a_workflow_key_brings_its_whole_producer_and_a_complete_filter_is_full() {
     let root = project(false);
-    let gate = SelectionRequest {
-        gates: strings(&["probe_measurements/search_workflow_all_dispatch"]),
-        ..Default::default()
-    };
+    let gate = request(
+        "gates",
+        &["probe_measurements/search_workflow_all_dispatch"],
+    );
     let plan = planned(root.path(), "promises", gate).unwrap();
     assert_eq!(
         chosen(&plan, CaseDisposition::Selected),
@@ -185,10 +196,7 @@ fn a_workflow_key_brings_its_whole_producer_and_a_complete_filter_is_full() {
             "probe_measurements/search_workflow_all_dispatch",
         ]
     );
-    let everything = SelectionRequest {
-        tools: strings(&["capacity"]),
-        ..Default::default()
-    };
+    let everything = request("tools", &["capacity"]);
     let plan = planned(root.path(), "capacity", everything).unwrap();
     assert_eq!(plan.kind, RunKind::Full);
 }
@@ -196,10 +204,7 @@ fn a_workflow_key_brings_its_whole_producer_and_a_complete_filter_is_full() {
 #[test]
 fn controls_join_partial_runs_only() {
     let root = project(true);
-    let request = SelectionRequest {
-        gates: strings(&["criterion/tab_reorder_latency"]),
-        ..Default::default()
-    };
+    let request = request("gates", &["criterion/tab_reorder_latency"]);
     let plan = planned(root.path(), "promises", request).unwrap();
     assert_eq!(
         chosen(&plan, CaseDisposition::Control),
@@ -215,16 +220,15 @@ fn controls_join_partial_runs_only() {
 
 #[test]
 fn a_scenario_run_stays_a_partial_run_of_its_tool() {
-    let root = project(false);
-    let request = SelectionRequest {
-        scenarios: strings(&["tab_count_resource_tracking"]),
-        ..Default::default()
-    };
-    let plan = planned(root.path(), "resources", request).unwrap();
-    assert_eq!(plan.kind, RunKind::Partial);
+    let scenario = request("scenarios", &["tab_count_resource_tracking"]);
+    let plan = planned(project(false).path(), "resources", scenario).unwrap();
+    let selected = chosen(&plan, CaseDisposition::Selected);
     assert_eq!(
-        chosen(&plan, CaseDisposition::Selected),
-        ["resource_budgets/tab_count_resource_tracking"]
+        (plan.kind, selected.as_slice()),
+        (
+            RunKind::Partial,
+            ["resource_budgets/tab_count_resource_tracking"].as_slice()
+        )
     );
 }
 
@@ -232,55 +236,13 @@ fn a_scenario_run_stays_a_partial_run_of_its_tool() {
 fn every_mistake_is_a_usage_error_before_anything_runs() {
     let root = project(false);
     let cases: [(&str, SelectionRequest); 10] = [
-        (
-            "promises",
-            SelectionRequest {
-                promises: strings(&["nope"]),
-                ..Default::default()
-            },
-        ),
-        (
-            "promises",
-            SelectionRequest {
-                gates: strings(&["capacity_budgets/nope"]),
-                ..Default::default()
-            },
-        ),
-        (
-            "promises",
-            SelectionRequest {
-                tags: strings(&["nope"]),
-                ..Default::default()
-            },
-        ),
-        (
-            "promises",
-            SelectionRequest {
-                cases: strings(&["tab_reorder_latency/5"]),
-                ..Default::default()
-            },
-        ),
-        (
-            "promises",
-            SelectionRequest {
-                benches: strings(&["editor_frames"]),
-                ..Default::default()
-            },
-        ),
-        (
-            "promises",
-            SelectionRequest {
-                tools: strings(&["flamegraphs"]),
-                ..Default::default()
-            },
-        ),
-        (
-            "promises",
-            SelectionRequest {
-                promises: strings(&["many_tabs", "many_tabs"]),
-                ..Default::default()
-            },
-        ),
+        ("promises", request("promises", &["nope"])),
+        ("promises", request("gates", &["capacity_budgets/nope"])),
+        ("promises", request("tags", &["nope"])),
+        ("promises", request("cases", &["tab_reorder_latency/5"])),
+        ("promises", request("benches", &["editor_frames"])),
+        ("promises", request("tools", &["flamegraphs"])),
+        ("promises", request("promises", &["many_tabs", "many_tabs"])),
         (
             "promises",
             SelectionRequest {
@@ -319,10 +281,7 @@ fn every_mistake_is_a_usage_error_before_anything_runs() {
 #[test]
 fn the_plan_text_names_every_case_and_its_reason() {
     let root = project(true);
-    let request = SelectionRequest {
-        promises: strings(&["many_tabs"]),
-        ..Default::default()
-    };
+    let request = request("promises", &["many_tabs"]);
     let mut plan = planned(root.path(), "promises", request).unwrap();
     plan.digest = "DIGEST".into();
     plan.expected.basis = "no history".into();

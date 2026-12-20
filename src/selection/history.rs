@@ -9,6 +9,7 @@
 //! that runs whole takes its recorded time.
 use crate::artifacts::selection_plan::{ExpectedTime, ProducerTime};
 use crate::store::Store;
+use crate::store::{as_number as real, as_text as text};
 use anyhow::Result;
 use std::collections::BTreeMap;
 use turso::Value as Sql;
@@ -293,19 +294,4 @@ fn criterion_cases(
         seconds.extend(cases.into_iter().map(|case| (case, share)));
     }
     Ok((seconds, note))
-}
-
-fn text(value: &Sql) -> Option<String> {
-    match value {
-        Sql::Text(text) => Some(text.clone()),
-        _ => None,
-    }
-}
-
-fn real(value: &Sql) -> Option<f64> {
-    match value {
-        Sql::Real(real) => Some(*real),
-        Sql::Integer(integer) => Some(*integer as f64),
-        _ => None,
-    }
 }

@@ -136,22 +136,8 @@ pub(crate) fn closures(
         let why = format!("{role} {key}");
         add(&mut closures, promise, ids, &known, &why);
     }
-    for promise in review_scenarios() {
-        for (group, ids) in &by_group {
-            let family = metadata
-                .get(*group)
-                .and_then(|meta| meta["workload_family"].as_str());
-            if let Some(family) = family.filter(|family| promise.families.contains(family)) {
-                let ids = ids.iter().map(|id| (*id).to_owned()).collect();
-                add(
-                    &mut closures,
-                    promise.id,
-                    ids,
-                    &known,
-                    &format!("family {family}"),
-                );
-            }
-        }
+    for (promise, ids, why) in by_family(&by_group, metadata) {
+        add(&mut closures, promise, ids, &known, &why);
     }
     let (promise, keys) = FRAME_PROMISE;
     for key in keys {
@@ -167,8 +153,29 @@ pub(crate) fn closures(
     closures
 }
 
+/// Each promise's Criterion cases by workload family, with why.
+fn by_family(
+    by_group: &BTreeMap<&str, Vec<&str>>,
+    metadata: &HashMap<String, Value>,
+) -> Vec<(&'static str, Vec<String>, String)> {
+    let mut found = Vec::new();
+    for promise in review_scenarios() {
+        for (group, ids) in by_group {
+            let family = metadata
+                .get(*group)
+                .and_then(|meta| meta["workload_family"].as_str())
+                .filter(|family| promise.families.contains(family));
+            if let Some(family) = family {
+                let ids = ids.iter().map(|id| (*id).to_owned()).collect();
+                found.push((promise.id, ids, format!("family {family}")));
+            }
+        }
+    }
+    found
+}
+
 /// The inventory cases one registry reference names.
-fn resolve(
+pub(crate) fn resolve(
     kind: &str,
     key: &str,
     manifest: &Value,
@@ -212,6 +219,14 @@ pub(crate) struct Gate {
 
 /// Every gate of a manifest, in id order.
 pub(crate) fn gates(cases: &[CaseRef<'_>], manifest: &Value) -> Vec<Gate> {
+    let mut gates = outcome_gates(cases, manifest);
+    gates.extend(criterion_gates(cases, manifest));
+    gates.sort_by(|left, right| left.id.cmp(&right.id));
+    gates
+}
+
+/// The outcome matrix's rows: budgets with a declared outcome.
+fn outcome_gates(cases: &[CaseRef<'_>], manifest: &Value) -> Vec<Gate> {
     let mut gates = Vec::new();
     for section in crate::outcomes::SECTIONS {
         for (id, budget) in manifest[section].as_object().into_iter().flatten() {
@@ -224,28 +239,32 @@ pub(crate) fn gates(cases: &[CaseRef<'_>], manifest: &Value) -> Vec<Gate> {
             }
         }
     }
-    let criterion: BTreeSet<&str> = references()
+    gates
+}
+
+/// The Criterion groups a promise requires, each with its cases.
+fn criterion_gates(cases: &[CaseRef<'_>], manifest: &Value) -> Vec<Gate> {
+    let groups: BTreeSet<&str> = references()
         .into_iter()
         .filter(|reference| {
             reference.2 == "benchmark" && manifest["probe_measurements"].get(reference.3).is_none()
         })
         .map(|reference| reference.3)
         .collect();
-    for group in criterion {
-        let cases: Vec<String> = cases
-            .iter()
-            .filter(|case| case.kind == "criterion" && case.group == Some(group))
-            .map(|case| case.case_id.to_owned())
-            .collect();
-        if !cases.is_empty() {
-            gates.push(Gate {
+    groups
+        .into_iter()
+        .filter_map(|group| {
+            let cases: Vec<String> = cases
+                .iter()
+                .filter(|case| case.kind == "criterion" && case.group == Some(group))
+                .map(|case| case.case_id.to_owned())
+                .collect();
+            (!cases.is_empty()).then(|| Gate {
                 id: format!("criterion/{group}"),
                 cases,
-            });
-        }
-    }
-    gates.sort_by(|left, right| left.id.cmp(&right.id));
-    gates
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

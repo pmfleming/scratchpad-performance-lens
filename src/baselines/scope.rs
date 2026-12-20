@@ -110,10 +110,7 @@ pub(crate) fn stored_run(path: &std::path::Path, run_id: &str) -> Result<Option<
             vec![turso::Value::Text(run_id.to_owned())],
         )
         .context("reading the run's kind (the store needs schema step 2)")?;
-    let text = |value: &turso::Value| match value {
-        turso::Value::Text(text) => Some(text.clone()),
-        _ => None,
-    };
+    let text = crate::store::as_text;
     Ok(rows.first().map(|row| StoredRun {
         kind: text(&row[0]),
         status: text(&row[1]).unwrap_or_default(),

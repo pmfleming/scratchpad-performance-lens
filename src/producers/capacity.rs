@@ -121,10 +121,28 @@ const CAPACITY_SCENARIOS: &[CapacityScenarioSpec] = &[
 ];
 
 pub fn capacity_report(config: &LensConfig, options: MeasureOptions) -> Result<()> {
-    capacity_report_for(
-        config,
-        &selected_scenarios(&options.scenarios)?,
-        &options.scenarios,
+    let (scenarios, requested) =
+        narrowed(selected_scenarios(&options.scenarios)?, &options.scenarios);
+    capacity_report_for(config, &scenarios, &requested)
+}
+
+/// The scenarios a run measures: a partial run's selected ones (which it
+/// records as requested), else `scenarios` as `requested` named them.
+fn narrowed<'a>(
+    scenarios: Vec<&'a CapacityScenarioSpec>,
+    requested: &[String],
+) -> (Vec<&'a CapacityScenarioSpec>, Vec<String>) {
+    let Some(active) = crate::selection::active::current() else {
+        return (scenarios, requested.to_vec());
+    };
+    let all: Vec<&str> = scenarios.iter().map(|spec| spec.id).collect();
+    let chosen = active.scenarios_of("capacity_probe", &all);
+    (
+        scenarios
+            .into_iter()
+            .filter(|spec| chosen.contains(&spec.id))
+            .collect(),
+        chosen.iter().map(|id| (*id).to_owned()).collect(),
     )
 }
 
@@ -147,14 +165,14 @@ pub fn promise_capacity_report(config: &LensConfig, _options: MeasureOptions) ->
         required.iter().all(|id| capacity_scenario(id).is_some()),
         "unknown required capacity scenario"
     );
-    capacity_report_for(
-        config,
-        &CAPACITY_SCENARIOS
+    let (scenarios, requested) = narrowed(
+        CAPACITY_SCENARIOS
             .iter()
             .filter(|spec| required.contains(spec.id))
-            .collect::<Vec<_>>(),
+            .collect(),
         &[],
-    )
+    );
+    capacity_report_for(config, &scenarios, &requested)
 }
 
 fn capacity_report_for(
@@ -162,23 +180,6 @@ fn capacity_report_for(
     scenarios: &[&CapacityScenarioSpec],
     requested: &[String],
 ) -> Result<()> {
-    // A partial run measures only its selected scenarios.
-    let (scenarios, requested) = match crate::selection::active::current() {
-        Some(active) => {
-            let all: Vec<&str> = scenarios.iter().map(|spec| spec.id).collect();
-            let chosen = active.scenarios_of("capacity_probe", &all);
-            (
-                scenarios
-                    .iter()
-                    .filter(|spec| chosen.contains(&spec.id))
-                    .copied()
-                    .collect(),
-                chosen.iter().map(|id| (*id).to_owned()).collect(),
-            )
-        }
-        None => (scenarios.to_vec(), requested.to_vec()),
-    };
-    let (scenarios, requested) = (scenarios.as_slice(), requested.as_slice());
     let events = run_sweeps(
         &config.project_root,
         "capacity_probe",
@@ -328,7 +329,7 @@ fn summarize_capacity(events: Vec<Value>, status: &str) -> Value {
         .to_owned();
     let scenarios: Vec<_> = group_capacity_events(events)
         .into_iter()
-        .map(|(scenario, events)| capacity_scenario_summary(scenario, events))
+        .map(|(scenario, events)| scenario_row(scenario, events))
         .collect();
     let ceilings = scenarios
         .iter()
@@ -370,18 +371,16 @@ fn group_capacity_events(events: Vec<Value>) -> BTreeMap<String, Vec<Value>> {
 
 /// A scenario's row; a launch the lens stopped on a decided failure is
 /// named in `decided_failure`.
-fn capacity_scenario_summary(scenario: String, events: Vec<Value>) -> Value {
-    let stopped = events
-        .iter()
-        .find_map(|event| event.get("launch_stopped").cloned());
-    let mut row = scenario_summary(scenario, events);
+fn scenario_row(scenario: String, events: Vec<Value>) -> Value {
+    let stopped = super::common::decided_failure(&events);
+    let mut row = capacity_scenario_summary(scenario, events);
     if let Some(stopped) = stopped {
         row["decided_failure"] = stopped;
     }
     row
 }
 
-fn scenario_summary(scenario: String, events: Vec<Value>) -> Value {
+fn capacity_scenario_summary(scenario: String, events: Vec<Value>) -> Value {
     let mut events = aggregate_capacity_repetitions(events);
     events.sort_by_key(|event| event["step_index"].as_i64().unwrap_or(0));
     let (family, profile_id) = capacity_config(&scenario);

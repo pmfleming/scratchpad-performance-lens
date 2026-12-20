@@ -97,12 +97,7 @@ fn read(path: &Path) -> Result<Snapshot> {
 }
 
 pub fn accept(args: BaselineArgs) -> Result<()> {
-    let config = LensConfig::load(args.config.as_deref())?;
-    let report = load_current(&config, &args)?;
-    ensure!(
-        report.meta.noisy_sources.is_empty(),
-        "noisy runs cannot be accepted or compared as baselines"
-    );
+    let (config, report) = quiet_review(&args)?;
     ensure!(
         report.scenarios.len() == report.promise_count && report.promise_count > 0,
         "incomplete promise inventory"
@@ -135,12 +130,7 @@ pub fn accept(args: BaselineArgs) -> Result<()> {
 }
 
 pub fn compare(args: BaselineArgs) -> Result<()> {
-    let config = LensConfig::load(args.config.as_deref())?;
-    let report = load_current(&config, &args)?;
-    ensure!(
-        report.meta.noisy_sources.is_empty(),
-        "noisy runs cannot be accepted or compared as baselines"
-    );
+    let (config, report) = quiet_review(&args)?;
     let baseline = read(&args.baseline.unwrap_or_else(|| default_path(&config)))?;
     let current = snapshot(
         &provenance::context(&config.project_root),
@@ -166,6 +156,18 @@ pub fn compare(args: BaselineArgs) -> Result<()> {
     Ok(())
 }
 
+/// The configuration and its output directory's review, which must be a
+/// full run's and not noisy.
+fn quiet_review(args: &BaselineArgs) -> Result<(LensConfig, PerformanceReviewArtifact)> {
+    let config = LensConfig::load(args.config.as_deref())?;
+    let report = load_current(&config, args)?;
+    ensure!(
+        report.meta.noisy_sources.is_empty(),
+        "noisy runs cannot be accepted or compared as baselines"
+    );
+    Ok((config, report))
+}
+
 /// The output directory's review, when its provenance is current and its
 /// run is a full run of the promises the run store records as such.
 fn load_current(config: &LensConfig, args: &BaselineArgs) -> Result<PerformanceReviewArtifact> {
@@ -179,7 +181,7 @@ fn load_current(config: &LensConfig, args: &BaselineArgs) -> Result<PerformanceR
         args.database.as_deref(),
         crate::config::database(args.config.as_deref())?.as_deref(),
     )?;
-    let digest = |tool: &str| crate::cli::full_plan_digest(config, tool);
+    let digest = |tool: &str| crate::cli::run::full_plan_digest(config, tool);
     let stored = |run_id: &str| scope::stored_run(&database, run_id);
     scope::establish(
         &review,
@@ -191,10 +193,20 @@ fn load_current(config: &LensConfig, args: &BaselineArgs) -> Result<PerformanceR
     Ok(serde_json::from_value(review)?)
 }
 
-/// Compares `scenarios` with the accepted baseline. A promise a partial run
-/// did not evaluate (`evaluated` false) is compared only where both measured,
-/// and its comparison names the reference gates not compared.
+/// Compares `scenarios` with the output directory's accepted baseline.
+#[cfg(test)]
 pub(crate) fn annotate(
+    config: &LensConfig,
+    context: &Value,
+    scenarios: &mut [PerformanceReviewScenario],
+) -> Result<()> {
+    annotate_at(&default_path(config), context, scenarios, true)
+}
+
+/// Compares `scenarios` with the accepted baseline at `path`. A promise a
+/// partial run did not evaluate (`evaluated` false) is compared only where
+/// both measured, and its comparison names the reference gates not compared.
+pub(crate) fn annotate_at(
     path: &Path,
     context: &Value,
     scenarios: &mut [PerformanceReviewScenario],
@@ -364,18 +376,20 @@ fn snapshot(context: &Value, scenarios: &[PerformanceReviewScenario]) -> Result<
 /// hold, under the same rule as [`comparison`]; the reference gates the run
 /// did not measure are named, not compared.
 fn intersection(before: &Snapshot, after: &Snapshot, promise: &str) -> Result<BaselineComparison> {
-    let mut result = BaselineComparison::default();
     if before.environment != after.environment {
-        result.status = RegressionStatus::EnvironmentMismatch;
-        return Ok(result);
+        return Ok(BaselineComparison {
+            status: RegressionStatus::EnvironmentMismatch,
+            ..BaselineComparison::default()
+        });
     }
-    let prefix = format!("[{}", serde_json::to_string(promise)?);
+    let mut result = BaselineComparison::default();
+    let key = serde_json::to_string(promise)?;
     let mut not_compared = std::collections::BTreeSet::new();
-    for (id, previous) in before
-        .observations
-        .iter()
-        .filter(|(id, _)| id.starts_with(&prefix))
-    {
+    let of_promise = |id: &&String| {
+        id.strip_prefix('[')
+            .is_some_and(|rest| rest.starts_with(&key))
+    };
+    for (id, previous) in before.observations.iter().filter(|(id, _)| of_promise(id)) {
         let Some(value) = after.observations.get(id) else {
             not_compared.insert(gate_of(id));
             continue;
@@ -503,9 +517,10 @@ mod tests {
     /// Writes `report` as the review of run `r1`, a full `measure promises`
     /// the run store records, with current provenance.
     fn publish(config: &LensConfig, report: &PerformanceReviewArtifact) -> Result<()> {
+        record_full_run(config)?;
         let mut review = serde_json::to_value(report)?;
         review["meta"]["run_scope"] = json!({"run_id": "r1", "tool": "promises", "kind": "full",
-            "plan_digest": crate::cli::full_plan_digest(config, "promises")?, "gates_run": 0,
+            "plan_digest": crate::cli::run::full_plan_digest(config, "promises")?, "gates_run": 0,
             "gates_total": 0, "carried": 0, "evaluated_promises": [], "request": {}, "directory": "runs/r1"});
         fs::write(
             config.output_dir.join("performance_review.json"),
@@ -519,15 +534,16 @@ mod tests {
             true,
         )
     }
-    /// A project with an empty inventory and a run store (named by the
-    /// config file) recording run `r1` as a finished full run of it.
-    fn record_full_run(root: &Path, config_file: &Path) -> Result<()> {
+    /// Once per project: an empty inventory, and a run store (the one
+    /// [`args`] names) recording run `r1` as a finished full run of it.
+    fn record_full_run(config: &LensConfig) -> Result<()> {
+        let root = &config.project_root;
+        if root.join("perf.db").exists() {
+            return Ok(());
+        }
         fs::create_dir_all(root.join("benches"))?;
         fs::write(root.join("benches/measurement_manifest.json"), "{}")?;
-        let text = fs::read_to_string(config_file)?;
-        fs::write(config_file, format!("{text}database = 'perf.db'\n"))?;
-        let config = LensConfig::load(Some(config_file))?;
-        let digest = crate::cli::full_plan_digest(&config, "promises")?;
+        let digest = crate::cli::run::full_plan_digest(config, "promises")?;
         let store = crate::store::Store::open(&root.join("perf.db"))?;
         store.execute(
             "INSERT INTO project(project_id, name, first_seen_path) VALUES('p', 'p', '/p')",
@@ -548,7 +564,7 @@ mod tests {
         BaselineArgs {
             config: Some(path.to_owned()),
             baseline: None,
-            database: None,
+            database: path.parent().map(|root| root.join("perf.db")),
         }
     }
 
@@ -564,18 +580,12 @@ mod tests {
                 root.path()
             ),
         )?;
-        record_full_run(root.path(), &path)?;
         let config = LensConfig::load(Some(&path))?;
         fs::create_dir_all(&config.output_dir)?;
         assert!(accept(args(&path)).is_err());
         let mut candidate = report(1.0)?;
         let context = provenance::context(root.path());
-        annotate(
-            &super::default_path(&config),
-            &context,
-            &mut candidate.scenarios,
-            true,
-        )?;
+        annotate(&config, &context, &mut candidate.scenarios)?;
         publish(&config, &candidate)?;
         accept(args(&path))?;
         compare(args(&path))?;
@@ -585,23 +595,13 @@ mod tests {
         candidate = report(3.0)?;
         publish(&config, &candidate)?;
         assert!(compare(args(&path)).is_err());
-        annotate(
-            &super::default_path(&config),
-            &context,
-            &mut candidate.scenarios,
-            true,
-        )?;
+        annotate(&config, &context, &mut candidate.scenarios)?;
         assert_eq!(
             candidate.scenarios[0].promise_health,
             PromiseHealth::PassingButRegressed
         );
         candidate.scenarios[0].promise_health = PromiseHealth::Fail;
-        annotate(
-            &super::default_path(&config),
-            &context,
-            &mut candidate.scenarios,
-            true,
-        )?;
+        annotate(&config, &context, &mut candidate.scenarios)?;
         assert_eq!(candidate.scenarios[0].promise_health, PromiseHealth::Fail);
         let mut after = snapshot(&context, &candidate.scenarios)?;
         for row in after.observations.values_mut() {

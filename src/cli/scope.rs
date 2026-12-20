@@ -74,21 +74,7 @@ pub(super) fn prepare(
     request: SelectionRequest,
     require_full: bool,
 ) -> Result<Place> {
-    let inventory = config
-        .project_root
-        .join("benches/measurement_manifest.json")
-        .is_file();
-    let resolved = if inventory || crate::selection::resolve::filtered(&request) {
-        Some(plan::resolve(tool, config, options, &request)?)
-    } else {
-        super::validate_measure_options(&selected_producers(tool), options)
-            .map_err(|error| crate::selection::usage(error.to_string()))?;
-        None
-    };
-    let (project, selected) = match resolved {
-        Some((project, _, selected)) => (Some(project), Some(selected)),
-        None => (None, None),
-    };
+    let (project, selected) = resolved(tool, config, options, &request)?;
     let kind = selected.as_ref().map_or(
         if request.scenarios.is_empty() {
             RunKind::Full
@@ -126,6 +112,27 @@ pub(super) fn prepare(
         project,
         request,
     })
+}
+
+/// The run's selection, resolved from the project's inventory; none for a
+/// project without one and no selection flags (it runs as before).
+fn resolved(
+    tool: &str,
+    config: &LensConfig,
+    options: &MeasureOptions,
+    request: &SelectionRequest,
+) -> Result<(Option<Project>, Option<Selected>)> {
+    let inventory = config
+        .project_root
+        .join("benches/measurement_manifest.json")
+        .is_file();
+    if inventory || crate::selection::resolve::filtered(request) {
+        let (project, _, selected) = plan::resolve(tool, config, options, request)?;
+        return Ok((Some(project), Some(selected)));
+    }
+    super::validate_measure_options(&selected_producers(tool), options)
+        .map_err(|error| crate::selection::usage(error.to_string()))?;
+    Ok((None, None))
 }
 
 impl Place {

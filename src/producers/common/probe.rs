@@ -283,30 +283,8 @@ fn bounded_output(
         .current_dir(root)
         .stdout(Stdio::from(std::fs::File::create(&stdout_path)?))
         .stderr(Stdio::from(std::fs::File::create(&stderr_path)?));
-    let timeout = Duration::from_secs(
-        std::env::var("SPLENS_PROBE_TIMEOUT_SECS")
-            .ok()
-            .and_then(|s| s.parse::<u64>().ok())
-            .filter(|s| *s > 0)
-            .unwrap_or(180),
-    );
     let started = (Instant::now(), stamp as f64 / 1e9);
-    let mut decision = None;
-    let exit = {
-        let mut tail = decided::Tail::new(&stdout_path);
-        let mut stop = || {
-            let Some(watch) = watch else {
-                return false;
-            };
-            decision = tail
-                .lines()
-                .iter()
-                .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-                .find_map(|event| watch.decide(&event));
-            decision.is_some()
-        };
-        crate::process::run_watched(&mut command, timeout, &mut stop)?
-    };
+    let (exit, decision) = watched(&mut command, &stdout_path, watch)?;
     crate::launch_log::push(crate::launch_log::LaunchRecord {
         group: group.map(str::to_owned),
         exit_code: exit.status.code(),
@@ -316,14 +294,7 @@ fn bounded_output(
         stderr: Some(stderr_path.clone()),
         ..crate::launch_log::launched("probe", executable, args, started)
     });
-    span.outcome(
-        match (exit.stopped, exit.timed_out, exit.status.success()) {
-            (true, _, _) => PhaseOutcome::StoppedDecidedFailure,
-            (_, true, _) => PhaseOutcome::TimedOut,
-            (_, _, true) => PhaseOutcome::Ok,
-            _ => PhaseOutcome::Failed,
-        },
-    );
+    span.outcome(outcome(&exit));
     Ok((
         std::process::Output {
             status: exit.status,
@@ -335,26 +306,48 @@ fn bounded_output(
     ))
 }
 
-/// One probe launch of fixture group `group`, timed as its own span.
-/// The output of a launch, whether its time limit ended it, and the
-/// decided failure the lens stopped it for, if any.
-type Launched = (std::process::Output, bool, Option<decided::Decision>);
-
-fn launch(
-    root: &Path,
-    executable: &Path,
-    args: &[&str],
-    label: &str,
-    group: Option<&str>,
+/// Runs `command` to its end, its time limit (`SPLENS_PROBE_TIMEOUT_SECS`,
+/// default 180 s), or a decided failure `watch` reads in its output.
+fn watched(
+    command: &mut Command,
+    stdout: &Path,
     watch: Option<&decided::Watch>,
-) -> Result<Launched> {
-    let span = crate::phases::start(PhaseKind::ProbeLaunch, label);
-    if let Some(group) = group {
-        span.group(group);
-    }
-    bounded_output(root, executable, args, &span, group, watch).with_context(|| label.to_owned())
+) -> Result<(crate::process::ProcessExit, Option<decided::Decision>)> {
+    let timeout = Duration::from_secs(
+        std::env::var("SPLENS_PROBE_TIMEOUT_SECS")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|s| *s > 0)
+            .unwrap_or(180),
+    );
+    let mut decision = None;
+    let mut tail = decided::Tail::new(stdout);
+    let mut stop = || {
+        let Some(watch) = watch else {
+            return false;
+        };
+        decision = tail
+            .lines()
+            .iter()
+            .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+            .find_map(|event| watch.decide(&event));
+        decision.is_some()
+    };
+    let exit = crate::process::run_watched(command, timeout, &mut stop)?;
+    Ok((exit, decision))
 }
 
+fn outcome(exit: &crate::process::ProcessExit) -> PhaseOutcome {
+    match (exit.stopped, exit.timed_out, exit.status.success()) {
+        (true, _, _) => PhaseOutcome::StoppedDecidedFailure,
+        (_, true, _) => PhaseOutcome::TimedOut,
+        (_, _, true) => PhaseOutcome::Ok,
+        _ => PhaseOutcome::Failed,
+    }
+}
+
+/// One probe launch of fixture group `group`, timed as its own span, and
+/// the rows it reported.
 fn run_events(
     root: &Path,
     executable: &Path,
@@ -364,29 +357,18 @@ fn run_events(
     watch: Option<&decided::Watch>,
 ) -> Result<ProbeEvents> {
     let start = Instant::now();
-    let (output, timed_out, decision) = launch(root, executable, args, label, group, watch)?;
+    let span = crate::phases::start(PhaseKind::ProbeLaunch, label);
+    if let Some(group) = group {
+        span.group(group);
+    }
+    let (output, timed_out, decision) = bounded_output(root, executable, args, &span, group, watch)
+        .with_context(|| label.to_owned())?;
+    drop(span);
     let mut result = parse_partial(&output.stdout);
     if let Some(decision) = &decision {
         stopped(&mut result, decision);
     } else if timed_out || !output.status.success() {
-        let reason = if timed_out {
-            "timeout".to_owned()
-        } else {
-            format!(
-                "exit {}: {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr)
-            )
-        };
-        if let Some(mut event) = result.1.take() {
-            event["status"] = serde_json::json!("error");
-            event["elapsed_ns"] =
-                serde_json::json!(start.elapsed().as_nanos().min(u64::MAX as u128) as u64);
-            event["measurement_scope"] = serde_json::json!("failed_process_including_setup");
-            event["note"] = serde_json::json!(reason);
-            result.0.push(event);
-        }
-        result.2.push(reason);
+        failed(&mut result, &output, timed_out, start);
     } else if result.1.is_some() {
         result.2.push("unfinished step".into());
     }
@@ -402,10 +384,33 @@ fn run_events(
     })
 }
 
+/// A launch its time limit or its own failure ended: the step it was in is
+/// attached as an error with the process's elapsed time, never a success.
+fn failed(result: &mut Parsed, output: &std::process::Output, timed_out: bool, start: Instant) {
+    let reason = if timed_out {
+        "timeout".to_owned()
+    } else {
+        format!(
+            "exit {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        )
+    };
+    if let Some(mut event) = result.1.take() {
+        event["status"] = serde_json::json!("error");
+        event["elapsed_ns"] =
+            serde_json::json!(start.elapsed().as_nanos().min(u64::MAX as u128) as u64);
+        event["measurement_scope"] = serde_json::json!("failed_process_including_setup");
+        event["note"] = serde_json::json!(reason);
+        result.0.push(event);
+    }
+    result.2.push(reason);
+}
+
 /// A launch the lens stopped on a decided failure: the repetition that
 /// decided it is a real sample; the step it interrupted is not one (larger
 /// workloads were not attempted); every row says the launch was stopped.
-fn stopped(result: &mut (Vec<Value>, Option<Value>, Vec<String>), decision: &decided::Decision) {
+fn stopped(result: &mut Parsed, decision: &decided::Decision) {
     result.1 = None;
     result.2.push(decision.message());
     for event in &mut result.0 {
@@ -413,7 +418,11 @@ fn stopped(result: &mut (Vec<Value>, Option<Value>, Vec<String>), decision: &dec
     }
 }
 
-fn parse_partial(bytes: &[u8]) -> (Vec<Value>, Option<Value>, Vec<String>) {
+/// A launch's finished rows, the step it was in when it ended, and what was
+/// wrong with its output.
+type Parsed = (Vec<Value>, Option<Value>, Vec<String>);
+
+fn parse_partial(bytes: &[u8]) -> Parsed {
     let mut events = Vec::new();
     let mut active = None;
     let mut errors = Vec::new();
@@ -440,6 +449,13 @@ fn parse_partial(bytes: &[u8]) -> (Vec<Value>, Option<Value>, Vec<String>) {
 
 /// The probe executable, from the run's single `cargo build --release` or,
 /// outside a run, from Cargo now.
+/// The record of the decided failure a launch of these rows was stopped for.
+pub(in crate::producers) fn decided_failure(events: &[Value]) -> Option<Value> {
+    events
+        .iter()
+        .find_map(|event| event.get("launch_stopped").cloned())
+}
+
 pub(in crate::producers) fn build_probe(root: &Path, bin: &str) -> Result<PathBuf> {
     crate::builds::probe(root, bin)
 }

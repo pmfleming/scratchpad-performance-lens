@@ -91,7 +91,7 @@ fn review(place: &Place) -> Result<PerformanceReviewArtifact> {
     let scope = place.review_scope();
     let baseline = crate::baselines::default_path(&place.root);
     let annotate = |scenario: &mut _, evaluated: bool| {
-        crate::baselines::annotate(
+        crate::baselines::annotate_at(
             &baseline,
             &context,
             std::slice::from_mut(scenario),

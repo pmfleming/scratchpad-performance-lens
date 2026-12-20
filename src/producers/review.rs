@@ -57,7 +57,7 @@ pub fn performance_review(config: &LensConfig, _options: MeasureOptions) -> Resu
         .and_then(|scope| scope.baseline.clone())
         .unwrap_or_else(|| crate::baselines::default_path(config));
     let annotate = |scenario: &mut PerformanceReviewScenario, evaluated: bool| {
-        crate::baselines::annotate(
+        crate::baselines::annotate_at(
             &baseline,
             &context,
             std::slice::from_mut(scenario),

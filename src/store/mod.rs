@@ -427,5 +427,22 @@ pub(crate) fn real(value: Option<f64>) -> Value {
         .map_or(Value::Null, Value::Real)
 }
 
+/// A column's number, integer or real.
+pub(crate) fn as_number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Real(real) => Some(*real),
+        Value::Integer(integer) => Some(*integer as f64),
+        _ => None,
+    }
+}
+
+/// A column's text.
+pub(crate) fn as_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Text(text) => Some(text.clone()),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests;

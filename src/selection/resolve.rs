@@ -75,23 +75,8 @@ type Chosen = BTreeMap<String, String>;
 
 pub(crate) fn resolve(inputs: &Inputs<'_>, request: &SelectionRequest) -> Result<Resolution> {
     duplicates(request)?;
-    let refs = case_refs(inputs.inventory);
     let unfiltered = dispositions(inputs.inventory, inputs.used, &[]);
-    let mut resolution = Resolution {
-        kind: RunKind::Full,
-        required: unfiltered
-            .iter()
-            .filter(|d| d.selected)
-            .map(|d| d.case_id.clone())
-            .collect(),
-        dispositions: unfiltered.clone(),
-        evaluated: dependencies::promise_ids()
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        closures: dependencies::closures(&refs, inputs.manifest, inputs.metadata),
-        gates: dependencies::gates(&refs, inputs.manifest),
-    };
+    let mut resolution = full(inputs, &unfiltered);
     if !request.scenarios.is_empty() {
         if filtered(request) {
             return Err(usage("--scenario cannot be combined with selection flags"));
@@ -107,12 +92,47 @@ pub(crate) fn resolve(inputs: &Inputs<'_>, request: &SelectionRequest) -> Result
     }
     let (chosen, excluded) = choose(inputs, request, &resolution)?;
     let chosen = expand(inputs, &unfiltered, chosen, &excluded)?;
+    narrow(&mut resolution, inputs, unfiltered, &chosen);
+    if resolution.kind == RunKind::Partial {
+        resolution.evaluated = evaluated(request, &resolution, &chosen);
+    }
+    Ok(resolution)
+}
+
+/// The resolution of a full run of the tool.
+fn full(inputs: &Inputs<'_>, unfiltered: &[Disposition]) -> Resolution {
+    let refs = case_refs(inputs.inventory);
+    Resolution {
+        kind: RunKind::Full,
+        required: unfiltered
+            .iter()
+            .filter(|d| d.selected)
+            .map(|d| d.case_id.clone())
+            .collect(),
+        dispositions: unfiltered.to_vec(),
+        evaluated: dependencies::promise_ids()
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        closures: dependencies::closures(&refs, inputs.manifest, inputs.metadata),
+        gates: dependencies::gates(&refs, inputs.manifest),
+    }
+}
+
+/// Narrows a full resolution to `chosen`: its kind (full when it chose every
+/// case), the controls a partial run adds, and every case's disposition.
+fn narrow(
+    resolution: &mut Resolution,
+    inputs: &Inputs<'_>,
+    unfiltered: Vec<Disposition>,
+    chosen: &Chosen,
+) {
     resolution.kind = if chosen.len() == resolution.required.len() {
         RunKind::Full
     } else {
         RunKind::Partial
     };
-    let controls = match resolution.kind {
+    let controls: BTreeSet<String> = match resolution.kind {
         RunKind::Full => BTreeSet::new(),
         RunKind::Partial => inputs
             .marks
@@ -124,12 +144,8 @@ pub(crate) fn resolve(inputs: &Inputs<'_>, request: &SelectionRequest) -> Result
     };
     resolution.dispositions = unfiltered
         .into_iter()
-        .map(|base| disposition(base, &chosen, &controls, &resolution.required))
+        .map(|base| disposition(base, chosen, &controls, &resolution.required))
         .collect();
-    if resolution.kind == RunKind::Partial {
-        resolution.evaluated = evaluated(request, &resolution, &chosen);
-    }
-    Ok(resolution)
 }
 
 /// Whether the request narrows the run at all.
@@ -357,6 +373,20 @@ fn expand(
     mut chosen: Chosen,
     excluded: &BTreeSet<String>,
 ) -> Result<Chosen> {
+    let added = companions(inputs, unfiltered, &chosen);
+    for (case, reason) in added {
+        if excluded.contains(&case) && !chosen.contains_key(&case) {
+            return Err(usage(format!(
+                "{case} cannot be excluded: {reason} with a selected case"
+            )));
+        }
+        chosen.entry(case).or_insert(reason);
+    }
+    Ok(chosen)
+}
+
+/// Every case a chosen case runs with, and why.
+fn companions(inputs: &Inputs<'_>, unfiltered: &[Disposition], chosen: &Chosen) -> Chosen {
     let producer_of: BTreeMap<&str, &str> = unfiltered
         .iter()
         .filter(|d| d.selected)
@@ -375,34 +405,32 @@ fn expand(
             .get(case.as_str())
             .filter(|t| whole.contains(*t))
         {
-            for (other, _) in producer_of.iter().filter(|(_, by)| *by == tool) {
-                added.insert(
-                    (*other).to_owned(),
-                    format!("{tool} runs all its cases together"),
-                );
-            }
+            let reason = format!("{tool} runs all its cases together");
+            added.extend(cases_where(&producer_of, |_, by| by == *tool, &reason));
         }
         if let Some((group, members)) = groups.get(case) {
-            for member in members
-                .iter()
-                .filter(|m| producer_of.contains_key(m.as_str()))
-            {
-                added.insert(
-                    member.clone(),
-                    format!("fixture group {group} runs whole, in order"),
-                );
-            }
+            let reason = format!("fixture group {group} runs whole, in order");
+            added.extend(cases_where(
+                &producer_of,
+                |id, _| members.iter().any(|m| m == id),
+                &reason,
+            ));
         }
     }
-    for (case, reason) in added {
-        if excluded.contains(&case) && !chosen.contains_key(&case) {
-            return Err(usage(format!(
-                "{case} cannot be excluded: {reason} with a selected case"
-            )));
-        }
-        chosen.entry(case).or_insert(reason);
-    }
-    Ok(chosen)
+    added
+}
+
+/// The cases the tool measures that `keep` (case, producer) accepts, each with `reason`.
+fn cases_where(
+    producer_of: &BTreeMap<&str, &str>,
+    keep: impl Fn(&str, &str) -> bool,
+    reason: &str,
+) -> Chosen {
+    producer_of
+        .iter()
+        .filter(|(id, by)| keep(id, by))
+        .map(|(id, _)| ((*id).to_owned(), reason.to_owned()))
+        .collect()
 }
 
 /// A probe producer whose launches cannot be narrowed to some of its cases

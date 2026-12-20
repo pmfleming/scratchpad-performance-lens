@@ -123,6 +123,7 @@ fn probes_use_cargo_executables_with_environment_or_configured_target_directorie
         if via_environment {
             exercise_event_probes(root.path(), &destination)?;
             assert_probe_runs_stored(root.path())?;
+            partial_runs_leave_the_root_files_alone(root.path(), &destination)?;
         }
     }
     Ok(())
@@ -302,7 +303,7 @@ fn exercise_event_probes(root: &std::path::Path, target: &std::path::Path) -> an
             );
         }
     }
-    partial_runs_leave_the_root_files_alone(root, target)
+    Ok(())
 }
 
 /// A focused or filtered run writes only its own directory; the full
@@ -349,6 +350,15 @@ fn partial_runs_leave_the_root_files_alone(
         std::fs::read(output_dir.join("capacity_report.json"))?,
         full
     );
+    let kinds = run_kinds(&output_dir)?;
+    assert_eq!(kinds.iter().filter(|kind| *kind == "partial").count(), 2);
+    assert!(kinds.iter().all(|kind| kind == "partial" || kind == "full"));
+    Ok(())
+}
+
+/// The kind of every run directory under `output_dir`; each partial run's
+/// capacity artifact holds only its one selected scenario.
+fn run_kinds(output_dir: &std::path::Path) -> anyhow::Result<Vec<String>> {
     let mut kinds = Vec::new();
     for entry in std::fs::read_dir(output_dir.join("runs"))? {
         let directory = entry?.path();
@@ -371,9 +381,7 @@ fn partial_runs_leave_the_root_files_alone(
         }
         kinds.push(kind);
     }
-    assert_eq!(kinds.iter().filter(|kind| *kind == "partial").count(), 2);
-    assert!(kinds.iter().all(|kind| kind == "partial" || kind == "full"));
-    Ok(())
+    Ok(kinds)
 }
 
 #[test]

@@ -9,6 +9,7 @@
 //! the run's comparisons unusable; a control without a reference is
 //! reported unchecked.
 use crate::artifacts::partial_outcomes::ControlCheck;
+use crate::store::as_number as real;
 use crate::store::Store;
 use anyhow::Result;
 use std::collections::BTreeMap;
@@ -106,21 +107,43 @@ fn reference(store: &Store, run_id: &str, case: &str) -> Result<Option<String>> 
 
 /// A case's observations in one run, by workload (`-` for a Criterion case).
 fn observations(store: &Store, run_id: &str, case: &str) -> Result<BTreeMap<String, Observed>> {
-    if case.starts_with("criterion/") {
-        criterion(store, run_id, case)
+    type Parse = fn(Vec<Vec<Sql>>) -> BTreeMap<String, Observed>;
+    let (columns, filter, parse): (&str, &str, Parse) = if case.starts_with("criterion/") {
+        (
+            "s.metric, s.value FROM summary s",
+            "s.metric IN ('mean_ns', 'mean_confidence_interval_ns.lower_bound', 'mean_confidence_interval_ns.upper_bound')",
+            criterion,
+        )
     } else {
-        probe(store, run_id, case)
-    }
+        (
+            "s.workload, s.elapsed_ns FROM sample s",
+            "s.elapsed_ns IS NOT NULL",
+            probe,
+        )
+    };
+    Ok(parse(case_rows(store, columns, filter, (run_id, case))?))
 }
 
-fn criterion(store: &Store, run_id: &str, case: &str) -> Result<BTreeMap<String, Observed>> {
-    let rows = store.rows(
-        "SELECT s.metric, s.value FROM summary s JOIN case_result c \
-         ON s.run_id = c.run_id AND s.artifact = c.artifact AND s.case_id = c.case_id \
-         WHERE c.run_id = ?1 AND c.inventory_case = ?2 AND s.metric IN \
-         ('mean_ns', 'mean_confidence_interval_ns.lower_bound', 'mean_confidence_interval_ns.upper_bound')",
+/// `columns` of a per-case table `s` joined to the case's result rows in a
+/// run, where `filter` holds.
+fn case_rows(
+    store: &Store,
+    columns: &str,
+    filter: &str,
+    (run_id, case): (&str, &str),
+) -> Result<Vec<Vec<Sql>>> {
+    store.rows(
+        &format!(
+            "SELECT {columns} JOIN case_result c \
+             ON s.run_id = c.run_id AND s.artifact = c.artifact AND s.case_id = c.case_id \
+             WHERE c.run_id = ?1 AND c.inventory_case = ?2 AND {filter}"
+        ),
         vec![Sql::Text(run_id.to_owned()), Sql::Text(case.to_owned())],
-    )?;
+    )
+}
+
+/// A Criterion case's mean and mean interval.
+fn criterion(rows: Vec<Vec<Sql>>) -> BTreeMap<String, Observed> {
     let metrics: BTreeMap<String, f64> = rows
         .into_iter()
         .filter_map(|row| match row.as_slice() {
@@ -129,26 +152,21 @@ fn criterion(store: &Store, run_id: &str, case: &str) -> Result<BTreeMap<String,
         })
         .collect();
     let Some(value) = metrics.get("mean_ns").copied() else {
-        return Ok(BTreeMap::new());
+        return BTreeMap::new();
     };
     let bound = |name: &str| metrics.get(name).copied().unwrap_or(value);
-    Ok(BTreeMap::from([(
+    BTreeMap::from([(
         "-".to_owned(),
         Observed {
             value,
             low: bound("mean_confidence_interval_ns.lower_bound"),
             high: bound("mean_confidence_interval_ns.upper_bound"),
         },
-    )]))
+    )])
 }
 
-fn probe(store: &Store, run_id: &str, case: &str) -> Result<BTreeMap<String, Observed>> {
-    let rows = store.rows(
-        "SELECT s.workload, s.elapsed_ns FROM sample s JOIN case_result c \
-         ON s.run_id = c.run_id AND s.artifact = c.artifact AND s.case_id = c.case_id \
-         WHERE c.run_id = ?1 AND c.inventory_case = ?2 AND s.elapsed_ns IS NOT NULL",
-        vec![Sql::Text(run_id.to_owned()), Sql::Text(case.to_owned())],
-    )?;
+/// A probe case's repetitions: median and range at each workload.
+fn probe(rows: Vec<Vec<Sql>>) -> BTreeMap<String, Observed> {
     let mut by_workload: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     for row in rows {
         if let [workload, elapsed] = row.as_slice() {
@@ -158,7 +176,7 @@ fn probe(store: &Store, run_id: &str, case: &str) -> Result<BTreeMap<String, Obs
             }
         }
     }
-    Ok(by_workload
+    by_workload
         .into_iter()
         .map(|(workload, mut values)| {
             values.sort_by(f64::total_cmp);
@@ -169,15 +187,7 @@ fn probe(store: &Store, run_id: &str, case: &str) -> Result<BTreeMap<String, Obs
             };
             (workload, observed)
         })
-        .collect())
-}
-
-fn real(value: &Sql) -> Option<f64> {
-    match value {
-        Sql::Real(real) => Some(*real),
-        Sql::Integer(integer) => Some(*integer as f64),
-        _ => None,
-    }
+        .collect()
 }
 
 #[cfg(test)]

@@ -49,8 +49,6 @@ pub(crate) type Annotate<'a> = &'a dyn Fn(&mut PerformanceReviewScenario, bool) 
 /// provenance is current, and the run's context.
 pub(crate) fn read(config: &LensConfig) -> Result<(ReviewInputs, Value)> {
     let inputs = AnalysisInputs::new(config);
-    let slowspots = inputs.read("slowspots.json", json!([]));
-    let search = inputs.read("search_speed.json", json!([]));
     let capacity = serde_json::from_value::<CapacityReportArtifact>(inputs.read(
         "capacity_report.json",
         serde_json::to_value(CapacityReportArtifact::default())?,
@@ -65,9 +63,9 @@ pub(crate) fn read(config: &LensConfig) -> Result<(ReviewInputs, Value)> {
             .join("benches/measurement_manifest.json"),
     )?)?;
     let read = ReviewInputs {
-        slowspots,
-        search,
         capacity,
+        slowspots: inputs.read("slowspots.json", json!([])),
+        search: inputs.read("search_speed.json", json!([])),
         resources: inputs.read("resource_profiles.json", json!({"scenarios": []})),
         flamegraphs: inputs.read(
             "flamegraphs.json",

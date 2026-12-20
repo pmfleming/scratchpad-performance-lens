@@ -114,12 +114,21 @@ thread_local! {
     static SCOPE: RefCell<Option<Rc<ReviewScope>>> = const { RefCell::new(None) };
 }
 
-/// Runs `work` with `scope` as the run's review scope.
-pub(crate) fn with_scope<T>(scope: Option<ReviewScope>, work: impl FnOnce() -> T) -> T {
-    match scope {
-        Some(scope) => crate::scoped::with_value(&SCOPE, Rc::new(scope), work),
+/// Runs `work` with `slot` holding `value`, when there is one.
+fn with_slot<S: 'static, T>(
+    slot: &'static std::thread::LocalKey<RefCell<Option<Rc<S>>>>,
+    value: Option<S>,
+    work: impl FnOnce() -> T,
+) -> T {
+    match value {
+        Some(value) => crate::scoped::with_value(slot, Rc::new(value), work),
         None => work(),
     }
+}
+
+/// Runs `work` with `scope` as the run's review scope.
+pub(crate) fn with_scope<T>(scope: Option<ReviewScope>, work: impl FnOnce() -> T) -> T {
+    with_slot(&SCOPE, scope, work)
 }
 
 /// The review scope of the run in progress, if it resolved one.
@@ -129,10 +138,7 @@ pub(crate) fn review_scope() -> Option<Rc<ReviewScope>> {
 
 /// Runs `work` with `active` as the run's selection.
 pub(crate) fn with<T>(active: Option<Active>, work: impl FnOnce() -> T) -> T {
-    match active {
-        Some(active) => crate::scoped::with_value(&ACTIVE, Rc::new(active), work),
-        None => work(),
-    }
+    with_slot(&ACTIVE, active, work)
 }
 
 /// The active selection of the run in progress, if it is partial.

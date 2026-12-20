@@ -240,16 +240,8 @@ fn promises(manifest: &Value, cases: &[CaseDef]) -> Vec<PromiseCase> {
     let known = |id: &str| cases.iter().any(|case| case.case_id == id);
     let mut promises = Vec::new();
     for (promise, role, kind, key) in crate::producers::review::registry_references() {
-        let resolved: Vec<String> = match kind {
-            "benchmark" if manifest["probe_measurements"].get(key).is_some() => {
-                vec![format!("probe_measurements/{key}")]
-            }
-            "benchmark" => by_group
-                .get(key)
-                .map(|ids| ids.iter().map(|id| (*id).to_owned()).collect())
-                .unwrap_or_default(),
-            kind => vec![format!("{kind}/{key}")],
-        };
+        let resolved =
+            crate::producers::review::dependencies::resolve(kind, key, manifest, &by_group);
         promises.extend(
             resolved
                 .into_iter()

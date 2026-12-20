@@ -175,7 +175,7 @@ pub(super) fn summarize_resources(events: Vec<Value>, status: &str) -> Value {
     let scenarios: Vec<_> = grouped
         .into_iter()
         .map(|(scenario, events)| {
-            resource_scenario(&scenario, events, gap_map.get(scenario.as_str()).copied())
+            scenario_row(&scenario, events, gap_map.get(scenario.as_str()).copied())
         })
         .collect();
     let closed_gaps = gap_map
@@ -211,18 +211,16 @@ pub(super) fn summarize_resources(events: Vec<Value>, status: &str) -> Value {
 
 /// A scenario's row; a launch the lens stopped on a decided failure is
 /// named in `decided_failure`.
-fn resource_scenario(scenario: &str, events: Vec<Value>, gap: Option<&str>) -> Value {
-    let stopped = events
-        .iter()
-        .find_map(|event| event.get("launch_stopped").cloned());
-    let mut row = scenario_row(scenario, events, gap);
+fn scenario_row(scenario: &str, events: Vec<Value>, gap: Option<&str>) -> Value {
+    let stopped = super::common::decided_failure(&events);
+    let mut row = resource_scenario(scenario, events, gap);
     if let Some(stopped) = stopped {
         row["decided_failure"] = stopped;
     }
     row
 }
 
-fn scenario_row(scenario: &str, mut events: Vec<Value>, gap: Option<&str>) -> Value {
+fn resource_scenario(scenario: &str, mut events: Vec<Value>, gap: Option<&str>) -> Value {
     events.sort_by_key(|event| event["step_index"].as_i64().unwrap_or(0));
     let first = events.first().unwrap_or(&Value::Null);
     let last = events.last().unwrap_or(&Value::Null);

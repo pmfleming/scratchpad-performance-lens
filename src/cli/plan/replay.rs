@@ -5,7 +5,9 @@
 //! coverage, scale checks, missing ids, evidence), each gate it ran the full
 //! verdict, and every other promise `not_evaluated` and gate `not_run`.
 use super::resolve;
-use crate::artifacts::performance_review::{PerformanceReviewArtifact, PromiseHealth};
+use crate::artifacts::performance_review::{
+    GateOutcome, PerformanceReviewArtifact, PerformanceReviewScenario, PromiseHealth,
+};
 use crate::artifacts::selection_plan::SelectionRequest;
 use crate::cli::MeasureOptions;
 use crate::config::LensConfig;
@@ -78,7 +80,13 @@ fn one(
     let inputs = cut(full_inputs, &measured, &selected.plan.producers);
     let none = |_: &mut _, _: bool| Ok(());
     let partial = evaluate(&inputs, Some(&scope), &none).expect("partial evaluation");
-    compare(subset, full, &partial, &scope)
+    let missed = subset
+        .iter()
+        .filter(|id| !scope.evaluates(id))
+        .map(|id| format!("{subset:?}: requested {id} was not evaluated"));
+    let mut found: Vec<String> = missed.collect();
+    found.extend(compare(subset, full, &partial, &scope));
+    found
 }
 
 /// The inputs as a run that measured only `measured` would have written
@@ -122,46 +130,50 @@ fn compare(
     partial: &PerformanceReviewArtifact,
     scope: &ReviewScope,
 ) -> Vec<String> {
-    let mut found = Vec::new();
-    for (want, got) in full.scenarios.iter().zip(&partial.scenarios) {
-        let evaluated = scope.evaluates(&want.id);
-        if !evaluated && subset.contains(&want.id) {
-            found.push(format!(
-                "{subset:?}: requested {} was not evaluated",
-                want.id
-            ));
-        }
-        if !evaluated {
-            if got.promise_health != PromiseHealth::NotEvaluated {
-                found.push(format!("{subset:?}: {} is not not_evaluated", got.id));
-            }
-            continue;
-        }
-        let (want, got) = (json!(want), json!(got));
-        if want != got {
-            found.push(format!(
-                "{subset:?}: {} differs from the full review",
-                want["id"]
-            ));
-        }
+    let promises = full
+        .scenarios
+        .iter()
+        .zip(&partial.scenarios)
+        .filter_map(|(want, got)| {
+            promise(scope, want, got).map(|problem| format!("{subset:?}: {problem}"))
+        });
+    let gates = full
+        .outcome_matrix
+        .iter()
+        .zip(&partial.outcome_matrix)
+        .filter_map(|(want, got)| {
+            gate(scope, want, got).map(|problem| format!("{subset:?}: {problem}"))
+        });
+    promises.chain(gates).collect()
+}
+
+/// An evaluated promise's review must equal the full one; any other must
+/// be `not_evaluated`.
+fn promise(
+    scope: &ReviewScope,
+    want: &PerformanceReviewScenario,
+    got: &PerformanceReviewScenario,
+) -> Option<String> {
+    if !scope.evaluates(&want.id) {
+        return (got.promise_health != PromiseHealth::NotEvaluated)
+            .then(|| format!("{} is not not_evaluated", got.id));
     }
-    for (want, got) in full.outcome_matrix.iter().zip(&partial.outcome_matrix) {
-        let gate = format!("{}/{}", want.kind, want.id);
-        let expected = if scope.not_run.contains(&gate) {
-            "not_run"
-        } else {
-            want.verdict.as_str()
-        };
-        if got.verdict != expected
-            || (!scope.not_run.contains(&gate) && got.observation_status != want.observation_status)
-        {
-            found.push(format!(
-                "{subset:?}: gate {gate} is {} not {expected}",
-                got.verdict
-            ));
-        }
-    }
-    found
+    (json!(want) != json!(got)).then(|| format!("{} differs from the full review", want.id))
+}
+
+/// A gate the run ran must have the full verdict and observation; any
+/// other must be `not_run`.
+fn gate(scope: &ReviewScope, want: &GateOutcome, got: &GateOutcome) -> Option<String> {
+    let id = format!("{}/{}", want.kind, want.id);
+    let ran = !scope.not_run.contains(&id);
+    let expected = if ran {
+        want.verdict.as_str()
+    } else {
+        "not_run"
+    };
+    let differs =
+        got.verdict != expected || (ran && got.observation_status != want.observation_status);
+    differs.then(|| format!("gate {id} is {} not {expected}", got.verdict))
 }
 
 /// Full inputs for the small project of the selection tests: a row for every

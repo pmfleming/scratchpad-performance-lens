@@ -84,24 +84,33 @@ fn both_entrypoints_compare_archives_and_enforce_opt_in_promise_gate() -> anyhow
         .output()?;
     assert!(tolerant.status.success());
     assert!(String::from_utf8_lossy(&tolerant.stdout).contains("Allowed latency regression: 2.00%"));
-    // A partial run, or an archive that does not record its scope, is refused.
+    Ok(())
+}
+
+#[test]
+fn a_partial_or_unscoped_archive_is_refused() -> anyhow::Result<()> {
+    let archives = tempfile::tempdir()?;
+    let [before, after] = ["before", "after"].map(|name| archives.path().join(name));
+    archive(&before, 100, "pass")?;
     for kind in ["partial", "unrecorded"] {
-        archive_scoped(&current, 90, "pass", kind)?;
+        archive_scoped(&after, 90, "pass", kind)?;
         if kind == "unrecorded" {
-            let file = current.join("performance/performance_review.json");
-            let mut report: Value = serde_json::from_slice(&fs::read(&file)?)?;
-            report.as_object_mut().unwrap().remove("meta");
-            fs::write(&file, report.to_string())?;
+            let review = after.join("performance/performance_review.json");
+            let text = fs::read_to_string(&review)?;
+            let unscoped = text.replacen("\"meta\"", "\"unscoped\"", 1);
+            fs::write(&review, unscoped)?;
         }
-        let output = Command::new(env!("CARGO_BIN_EXE_splens"))
-            .arg("compare-session-baseline")
-            .arg(&baseline)
-            .arg(&current)
+        let refused = Command::new(env!("CARGO_BIN_EXE_splens"))
+            .args([
+                "compare-session-baseline".as_ref(),
+                before.as_os_str(),
+                after.as_os_str(),
+            ])
             .output()?;
-        assert!(!output.status.success(), "{kind}");
+        let stderr = String::from_utf8_lossy(&refused.stderr);
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("current archive"),
-            "{kind}"
+            !refused.status.success() && stderr.contains("current archive"),
+            "{kind}: {stderr}"
         );
     }
     Ok(())
