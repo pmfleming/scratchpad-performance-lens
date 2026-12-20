@@ -205,6 +205,26 @@ scenario, workload, metric, value, limit, factor), the scenario's row
 that would pass although a smaller one failed by the factor; it is reported
 unproven, the safe side.
 
+**Highlighted.** With a factor declared, every gate measured at factor times
+its budget or more stands out, whether the lens stopped its launch or could
+not stop it but measured it: a capacity or resource scenario's largest value
+per workload in any launch (and the deciding repetition of a stopped one), a
+Criterion case's mean against `threshold_ms`, a search workflow's median, a
+frame probe's p95 and p99 against their budgets (the top-level factor applies
+to the last three; a budget entry's own factor wins for its scenario). Equal to
+factor times the budget counts (the stop itself needs strictly more). Each entry
+gives the promises resting on the gate, the gate, the workload, the measured
+value, the budget, the multiple, whether the launch was stopped and the larger
+workloads not attempted. It is a section before the per-promise detail of
+`promise-outcomes.md` and of a partial run's `partial-outcomes.md`, and near
+the top of `fast-screen.md`; a block at the end of the run's output (stderr);
+a typed list `factor_failures` in `performance_review.json`,
+`partial-outcomes.json` and `fast-screen.json`; and rows of the store's
+`factor_failure` table, listed across runs by the view `factor_failures`. When
+none fails by the factor, one line says so and names the factor; when the
+project declares none, nothing is highlighted and the outputs say the project
+declares no factor. Highlighting changes no verdict.
+
 ## Statistical contracts
 
 ### Criterion

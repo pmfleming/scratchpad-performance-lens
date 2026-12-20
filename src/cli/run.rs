@@ -99,8 +99,12 @@ pub(super) fn measure_place(
         run_report.record_error(error);
     }
     *partial = partial_outcomes(place, &outcome, &run_report, &mut writer)?;
+    let highlight = highlight(place, &mut writer);
     let success = matches!(&outcome, Ok(failures) if failures.is_empty());
     run_store::complete(&mut run_report, &mut writer, success)?;
+    if let Some(highlight) = highlight {
+        eprint!("{}", crate::highlight::text(&highlight));
+    }
     place.keep_full_run()?;
     let failures = outcome?;
     let store = run_store::check(&writer);
@@ -114,6 +118,32 @@ pub(super) fn measure_place(
         );
     }
     store
+}
+
+/// The gates this run measured at the declared factor times their budget
+/// or more, kept in the store; none when it measured none of them.
+fn highlight(
+    place: &scope::Place,
+    writer: &mut crate::store::writer::RunWriter,
+) -> Option<crate::artifacts::factor_failures::FactorFailures> {
+    let names: Vec<&str> = place
+        .producers
+        .iter()
+        .map(|producer| producer.artifact)
+        .filter(|name| crate::highlight::ARTIFACTS.contains(name))
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    let found = crate::highlight::of_artifacts(
+        &place.config.output_dir,
+        &place.config.project_root,
+        &names,
+    );
+    writer.rows("failures by the declared factor", |store, run_id| {
+        crate::highlight::store(store, run_id, &found)
+    });
+    Some(found)
 }
 
 /// A partial run's outcomes, written to its directory and the store.

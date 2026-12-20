@@ -35,6 +35,10 @@ pub struct PerformanceReviewArtifact {
     pub opportunities: Vec<String>,
     pub presentation: Presentation,
     pub coordinated_triage: Vec<Value>,
+    /// Gates measured at the project's decided-failure factor times their
+    /// budget or more (empty, and `declared` false, when it declares none).
+    #[serde(default)]
+    pub factor_failures: crate::artifacts::factor_failures::FactorFailures,
 }
 
 #[derive(Debug, Deserialize, JsonSchema, Serialize)]

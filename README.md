@@ -170,6 +170,11 @@ none works as before.
   [Decided failures](docs/measurement-integrity.md#decided-failures). Off when
   absent. Unlike the marks above, it is part of a case's definition (it changes
   what a run measures).
+  Every gate measured at that factor times its budget or more (stopped or not,
+  Criterion and workflow cases included) is highlighted at the top of
+  `promise-outcomes.md`, `partial-outcomes.md` and `fast-screen.md`, at the end
+  of the run's output, in the review's `factor_failures` and in the store's
+  `factor_failures` view.
 
 ## Fast screens
 

@@ -44,6 +44,7 @@ const TABLES: &[&str] = &[
     "fast_reference",
     "fast_observation",
     "fast_decision",
+    "factor_failure",
 ];
 
 /// A description of `store` for people.

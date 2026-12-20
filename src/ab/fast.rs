@@ -235,6 +235,7 @@ impl Screen<'_> {
                 &self.setup.machine_identity,
                 self.floors.criterion,
             )),
+            factor_failures: None,
         };
         outcome::end_development(
             self.store,

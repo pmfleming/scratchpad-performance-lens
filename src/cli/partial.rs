@@ -50,6 +50,7 @@ pub(super) fn outcomes(place: &Place, ended: &Ended<'_>) -> Option<PartialOutcom
         comparison: comparison(review.as_ref().ok(), place),
         controls: controls(place, store.as_ref()),
         review_error: review.as_ref().err().map(|error| format!("{error:#}")),
+        factor_failures: crate::highlight::of_directory(&place.directory, &place.root.project_root),
         status: PartialStatus::default(),
     };
     let noisy = review
@@ -348,7 +349,8 @@ pub(super) fn write(
     outcomes: &PartialOutcomes,
 ) -> Result<[(String, Vec<u8>); 2]> {
     let json = serde_json::to_vec_pretty(outcomes)?;
-    let markdown = markdown(outcomes).into_bytes();
+    let markdown =
+        crate::highlight::placed(&markdown(outcomes), &outcomes.factor_failures).into_bytes();
     std::fs::write(directory.join("partial-outcomes.json"), &json)?;
     std::fs::write(directory.join("partial-outcomes.md"), &markdown)?;
     Ok([

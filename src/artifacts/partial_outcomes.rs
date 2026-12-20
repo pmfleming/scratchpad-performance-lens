@@ -25,6 +25,10 @@ pub struct PartialOutcomes {
     pub failing_gates: Vec<String>,
     pub comparison: PartialComparison,
     pub controls: Vec<ControlCheck>,
+    /// Gates this run measured at the project's decided-failure factor
+    /// times their budget or more.
+    #[serde(default)]
+    pub factor_failures: super::factor_failures::FactorFailures,
     /// When the review could not be evaluated, why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_error: Option<String>,

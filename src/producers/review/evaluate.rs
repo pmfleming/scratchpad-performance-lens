@@ -332,6 +332,7 @@ fn assemble(
             .and_then(Value::as_array)
             .map(|rows| rows.iter().take(5).cloned().collect::<Vec<_>>())
             .unwrap_or_default(),
+        factor_failures: Default::default(),
     }
 }
 

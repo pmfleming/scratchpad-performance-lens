@@ -6,6 +6,7 @@ mod cli;
 mod config;
 mod fast;
 mod frames;
+mod highlight;
 mod launch_log;
 mod machine_lock;
 mod phases;

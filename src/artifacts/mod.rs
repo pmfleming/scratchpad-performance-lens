@@ -1,5 +1,6 @@
 pub mod ab_comparison;
 pub mod capacity_report;
+pub mod factor_failures;
 pub mod fast_screen;
 pub mod frame_cases;
 pub mod measure_run;

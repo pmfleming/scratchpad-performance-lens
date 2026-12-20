@@ -64,10 +64,16 @@ pub fn performance_review(config: &LensConfig, _options: MeasureOptions) -> Resu
             evaluated,
         )
     };
-    let artifact = evaluate::evaluate(&inputs, scope.as_deref(), &annotate)?;
+    let mut artifact = evaluate::evaluate(&inputs, scope.as_deref(), &annotate)?;
+    artifact.factor_failures =
+        crate::highlight::of_directory(&config.output_dir, &config.project_root);
+    // Failures by the declared factor come first, before the per-promise detail.
     std::fs::write(
         config.output_dir.join("promise-outcomes.md"),
-        outcomes::markdown(&artifact.outcome_matrix),
+        crate::highlight::placed(
+            &outcomes::markdown(&artifact.outcome_matrix),
+            &artifact.factor_failures,
+        ),
     )?;
     let payload = serde_json::to_value(&artifact)?;
     shared::write_visibility(

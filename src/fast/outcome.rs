@@ -82,6 +82,7 @@ pub(crate) struct Meta<'a> {
     pub(crate) screen_only: bool,
     pub(crate) floors: Floors,
     pub(crate) rates: Option<ErrorRates>,
+    pub(crate) factor_failures: Option<crate::artifacts::factor_failures::FactorFailures>,
 }
 
 /// The screen's artifact: its rows (joined with the full check), status,
@@ -111,6 +112,7 @@ pub(crate) fn artifact(
         rows,
         full_check,
         error_rates: meta.rates,
+        factor_failures: meta.factor_failures,
         counts,
         status,
         last_line: String::new(),

@@ -323,7 +323,11 @@ fn finish_store(
     writer.attach("fast-screen.md", markdown.as_bytes());
     let observations = crate::fast::outcome::observation_rows(outcome, writer.run_id());
     writer.rows("the screen's observations and words", |store, run_id| {
-        crate::fast::store::finish(store, &observations, &artifact.rows, run_id)
+        crate::fast::store::finish(store, &observations, &artifact.rows, run_id)?;
+        match &artifact.factor_failures {
+            Some(highlight) => crate::highlight::store(store, run_id, highlight),
+            None => Ok(()),
+        }
     });
     if writer.failure().is_none() {
         let bytes = std::fs::read(report.path())?;

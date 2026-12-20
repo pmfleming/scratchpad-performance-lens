@@ -66,6 +66,10 @@ pub(super) fn finish(
         screen_only: args.fast.screen_only,
         floors: prepared.floors,
         rates: rates(args, prepared),
+        factor_failures: Some(crate::highlight::of_directory(
+            &prepared.directory.join("pass-1"),
+            &prepared.config.project_root,
+        )),
     };
     Ok(crate::fast::outcome::artifact(
         meta, outcome, rows, full_check,

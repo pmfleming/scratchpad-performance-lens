@@ -257,6 +257,9 @@ fn child_text(row: &FastRow) -> String {
 pub(crate) fn markdown(screen: &FastScreen) -> String {
     let mut text = format!("# {}\n\n", screen.headline);
     text.push_str("A fast screen is not promise evidence: it measured each case once and repeated only what it did not expect.\n\n");
+    if let Some(highlight) = &screen.factor_failures {
+        text.push_str(&crate::highlight::markdown(highlight));
+    }
     if let Some(rates) = &screen.error_rates {
         text.push_str(&format!(
             "How wrong it can be: {}.\n\n",
@@ -330,6 +333,9 @@ pub(crate) fn text(screen: &FastScreen) -> String {
                 String::new()
             }
         ));
+    }
+    if let Some(highlight) = &screen.factor_failures {
+        text.push_str(&crate::highlight::text(highlight));
     }
     if let Some(rates) = &screen.error_rates {
         text.push_str(&format!(

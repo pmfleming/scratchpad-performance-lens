@@ -273,7 +273,7 @@ fn probe_rows(artifact: &Value, rule: &dyn Fn(&str) -> Option<Rule>) -> Vec<Obse
 
 /// Every raw event of a scenario row: a capacity row's repetitions, a
 /// resource row's samples.
-fn raw_events(row: &Value) -> Vec<&Value> {
+pub(crate) fn raw_events(row: &Value) -> Vec<&Value> {
     let mut events = Vec::new();
     for sample in row["samples"].as_array().into_iter().flatten() {
         match sample["raw_repetitions"].as_array() {

@@ -39,6 +39,7 @@ pub(super) const LATER_RUN_TABLES: &[(&str, &str)] = &[
     ("fast_run", "run_id"),
     ("fast_observation", "ordinal"),
     ("fast_decision", "coordinate"),
+    ("factor_failure", "ordinal"),
 ];
 
 /// The seal of `run_id`'s rows as they are now.

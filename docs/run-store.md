@@ -283,6 +283,15 @@ per span kind and run), `promise_history` (each promise's outcome over runs).
    the fast run. A run's seal hashes the fast tables only when it has rows in
    them.
 
+6. Failures by the declared factor (`src/store/schema/v6.sql`): `factor_failure`,
+   one row per gate a run measured at the project's `decided_failure_factor`
+   times its budget or more (gate, promises, workload, metric, value, budget,
+   unit, multiple, factor, whether the launch was stopped, the workloads not
+   attempted), immutable as every run row and sealed with the run; the view
+   `factor_failures` lists them across runs (with the run's selection, kind and
+   whether it was a fast screen), newest run and worst multiple first:
+   `splens db query "SELECT * FROM factor_failures"`.
+
 A store that lacks a later additive step is read as it is by the reading
 commands (`db query`, `db runs`, `db info`, `db check`, `db export`) and by
 `splens plan`'s history, which uses step 1's columns only; it is never

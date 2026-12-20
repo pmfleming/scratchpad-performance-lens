@@ -31,6 +31,10 @@ pub struct FastScreen {
     pub rows: Vec<FastRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_check: Option<FullCheck>,
+    /// Gates the first pass measured at the project's decided-failure
+    /// factor times their budget or more (promise screens only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub factor_failures: Option<super::factor_failures::FactorFailures>,
     /// How often a screen like this is wrong on this machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_rates: Option<ErrorRates>,
