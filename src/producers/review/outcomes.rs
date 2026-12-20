@@ -1,3 +1,4 @@
+use super::dependencies::membership;
 use super::registry::{review_scenarios, ReviewScenario};
 use crate::{
     artifacts::{capacity_report::CapacityScenario, performance_review::GateOutcome},
@@ -5,38 +6,8 @@ use crate::{
 };
 use anyhow::Result;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::BTreeSet;
-
-fn membership(
-    id: &str,
-    section: &str,
-    definitions: &[ReviewScenario],
-) -> (Vec<String>, Vec<Value>) {
-    let mut shared = Vec::new();
-    let mut scales = Vec::new();
-    for p in definitions {
-        let required = match section {
-            "resource_budgets" => p.resource_scenarios,
-            "capacity_budgets" => p.capacity_scenarios,
-            _ => p.benchmark_keys,
-        };
-        let targets: Vec<_> = p
-            .scale_targets
-            .iter()
-            .filter(|t| t.resource_scenarios.contains(&id) || t.capacity_scenarios.contains(&id))
-            .collect();
-        if required.contains(&id) || !targets.is_empty() {
-            shared.push(p.id.to_owned());
-        }
-        scales.extend(
-            targets
-                .into_iter()
-                .map(|t| json!({"promise":p.id,"id":t.id,"minimum":t.minimum,"unit":t.unit})),
-        );
-    }
-    (shared, scales)
-}
 
 struct Evidence<'a> {
     observations: Vec<&'a Value>,

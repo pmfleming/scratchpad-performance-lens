@@ -42,6 +42,7 @@ pub(super) fn open(
         used,
         scenarios: &options.scenarios,
         started_at: run_report.payload().started_at,
+        planned: None,
     });
     run_report.store(writer.record(StoreStatus::Recording))?;
     Ok(writer)

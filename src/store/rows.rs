@@ -159,6 +159,11 @@ pub(crate) struct Run<'a> {
     pub(crate) process_start: Option<i64>,
     pub(crate) started_at: f64,
     pub(crate) status: &'a str,
+    /// `full` or `partial`, from the run's selection; imports leave it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) kind: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) plan_digest: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -170,6 +175,9 @@ pub(crate) struct RunItem<'a> {
     pub(crate) reason: &'a str,
     pub(crate) producer: Option<&'a str>,
     pub(crate) state: &'a str,
+    /// `control` for a case a partial run measures as a declared control.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) role: Option<&'a str>,
 }
 
 #[derive(Serialize)]

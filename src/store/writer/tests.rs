@@ -62,6 +62,7 @@ fn start<'a>(config: &'a LensConfig, database: &Path, used: Vec<Used>) -> Start<
         used,
         scenarios: &[],
         started_at: 1_800_000_000.5,
+        planned: None,
     }
 }
 

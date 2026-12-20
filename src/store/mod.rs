@@ -17,13 +17,13 @@ use turso::{Builder, Connection, Database, IoBackend, Value};
 mod check;
 pub(crate) mod cli;
 mod export;
-mod host;
+pub(crate) mod host;
 mod import;
 mod ingest;
-mod inventory;
+pub(crate) mod inventory;
 mod launch;
 pub(crate) mod project;
-mod record;
+pub(crate) mod record;
 mod rows;
 pub(crate) mod schema;
 mod seal;
@@ -142,11 +142,8 @@ impl Store {
                 store.extend(steps)?;
                 store.applied = store.read_applied()?;
             }
-            schema::Plan::Extend(missing) => bail!(
-                "{} lacks schema step {}; open it for writing (any measure or `splens db init`) to add it",
-                path.display(),
-                missing[0].version
-            ),
+            // Later steps only add: an older store is read as it is.
+            schema::Plan::Extend(_) => store.access = Access::ReadOnly,
         }
         Ok(store)
     }

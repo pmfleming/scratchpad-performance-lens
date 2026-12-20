@@ -16,10 +16,16 @@ pub(crate) struct Step {
 }
 
 /// This lens's steps, in order.
-pub(crate) const STEPS: &[Step] = &[Step {
-    version: 1,
-    sql: include_str!("schema/v1.sql"),
-}];
+pub(crate) const STEPS: &[Step] = &[
+    Step {
+        version: 1,
+        sql: include_str!("schema/v1.sql"),
+    },
+    Step {
+        version: 2,
+        sql: include_str!("schema/v2.sql"),
+    },
+];
 
 impl Step {
     pub(crate) fn checksum(&self) -> String {

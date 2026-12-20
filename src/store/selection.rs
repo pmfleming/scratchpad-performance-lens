@@ -60,6 +60,7 @@ pub(crate) fn dispositions(
             Disposition {
                 case_id: case.case_id.clone(),
                 selected: true,
+                control: false,
                 reason,
                 producer: Some(tool.to_owned()),
             }
@@ -82,12 +83,13 @@ fn not_selected(case_id: &str, reason: &str, producer: Option<&str>) -> Disposit
     Disposition {
         case_id: case_id.to_owned(),
         selected: false,
+        control: false,
         reason: reason.to_owned(),
         producer: producer.map(str::to_owned),
     }
 }
 
-fn measures(producer: &Producer, case: &super::inventory::CaseDef) -> bool {
+pub(crate) fn measures(producer: &Producer, case: &super::inventory::CaseDef) -> bool {
     match case.kind {
         "criterion" => case
             .suite

@@ -71,6 +71,65 @@ selected scenarios and cannot establish coverage for omitted operations.
 `--scenario` is also supported by the opt-in `residency` diagnostic; it is
 rejected for `promises` and other producers.
 
+## Selecting part of a run
+
+`splens plan` shows what a `measure` run would measure, build and launch, and how
+long the run store's history says it takes; it builds, launches and writes
+nothing. `--json` emits the plan (schema `selection_plan`).
+
+```console
+splens plan promises --promise many_tabs --config splens.toml
+splens plan promises --gate capacity_budgets/tab_count_ceiling --gate criterion/tab_reorder_latency
+splens plan promises --tool capacity --tool resources
+splens plan promises --tag frames                  # tags the project declares
+splens plan slowspots --bench promise_latency --case tab_reorder_latency/10000
+splens plan promises --promise search --exclude-gate capacity_budgets/search_file_size_ceiling
+splens plan promises --full --json
+```
+
+- Every flag resolves to cases of the run's inventory (the project's manifest
+  and benchmark metadata, and the lens's promise registry). Several values of
+  one flag are a union; different flags intersect; the result is limited to
+  what the tool measures in a full run; `--exclude-gate` removes. `--full`
+  states the default and conflicts with every filter.
+- `--promise` selects the promise's whole dependency closure: the cases the
+  registry requires (benchmark keys, capacity and resource scenarios, those of
+  its scale targets) and the latency cases associated with it by workload
+  family or by frame mark, which its review also reads
+  (`src/producers/review/dependencies.rs`). A run of only that closure gives
+  the promise the review a full run gives it.
+- Cases that run together come together: every member of a probe fixture
+  group, in its declared order (shared state such as the aged store); every
+  case of a producer that cannot run part of its cases (`frame-metrics`,
+  `search-workflows`). A gate or case selected on its own is a diagnostic and
+  completes no promise.
+- `--gate` takes a gate id (`capacity_budgets/ID`, `resource_budgets/ID`,
+  `probe_measurements/ID`, or `criterion/GROUP` for a Criterion group a promise
+  requires); `--case` one exact case (an inventory id, a Criterion id
+  `GROUP/PARAMETER`, or a probe scenario id); `--bench` a Criterion suite;
+  `--tool` a producer of the run. There are no patterns.
+- An unknown id, a value that matches nothing, a duplicate, an empty or
+  impossible selection, or `--scenario` with a selection flag exits with status
+  2 before anything is built.
+- The plan's expected time is launch time from the store (this host's runs,
+  else runs whose host was not recorded): a probe launch's time shared by its
+  scenarios, a Criterion suite's time shared by its cases, a whole producer's
+  time. Builds are not included. Without history it says so.
+
+### What the project declares
+
+None of these is part of a case's definition, and a project that declares
+none works as before.
+
+- `tags`: a list of names on an entry of `capacity_budgets`,
+  `resource_budgets` or `probe_measurements` in
+  `benches/measurement_manifest.json`, or on a Criterion group in
+  `benches/benchmark_targets.json` or `benches/search_benchmark_targets.json`
+  (every parameter of the group).
+- `control`: `true` on such a manifest entry, or `control_parameters` (a list
+  of declared parameters) on a Criterion group. A partial run also measures
+  the declared controls, marked `control`.
+
 ## Precise outcomes and residency diagnostics
 
 The versioned project outcome contract names what finishes, what blocks the user,

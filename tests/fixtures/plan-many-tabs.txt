@@ -1,0 +1,29 @@
+measure promises: partial run; 5 of 8 gates run; 6 of 9 cases selected, 0 controls
+Promises:
+  large_files      not evaluated (0 of 0 closure cases run)
+  many_files       not evaluated (1 of 4 closure cases run)
+  many_tabs        evaluated (5 of 5 closure cases run)
+  many_views       not evaluated (0 of 0 closure cases run)
+  search           not evaluated (0 of 1 closure cases run)
+  session_restore  not evaluated (2 of 3 closure cases run)
+  text_mutation    not evaluated (0 of 0 closure cases run)
+Producers: slowspots, capacity, resources, speed-report, performance-review
+Builds: probes capacity_probe, resource_probe; benches promise_latency
+Launches (near-budget repeats and declared minimums add more):
+  promise_latency [slowspots]: criterion/tab_reorder_latency/1000, criterion/tab_reorder_latency/10000
+  capacity_probe [capacity]: capacity_budgets/tab_count_ceiling
+  resource_probe [resources]: resource_budgets/session_persist_cost, resource_budgets/large_dirty_buffer_save
+  resource_probe [resources]: resource_budgets/tab_count_resource_tracking
+Controls: 0 of 1 declared controls run beside the selection
+Expected: no history
+Cases:
+  selected     capacity_budgets/tab_count_ceiling                         promise many_tabs: capacity tab_count_ceiling [capacity]
+  selected     criterion/tab_reorder_latency/1000                         promise many_tabs: benchmark tab_reorder_latency [slowspots]
+  selected     criterion/tab_reorder_latency/10000                        promise many_tabs: benchmark tab_reorder_latency [slowspots]
+  selected     resource_budgets/large_dirty_buffer_save                   fixture group session runs whole, in order [resources]
+  selected     resource_budgets/session_persist_cost                      promise many_tabs: resource session_persist_cost [resources]
+  selected     resource_budgets/tab_count_resource_tracking               promise many_tabs: resource tab_count_resource_tracking [resources]
+  not selected criterion/session_persist_latency/10000                    not selected by the request [slowspots]
+  not selected probe_measurements/search_workflow_all_completion          not selected by the request [search-workflows]
+  not selected probe_measurements/search_workflow_all_dispatch            not selected by the request [search-workflows]
+Plan digest: DIGEST

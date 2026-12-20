@@ -159,8 +159,8 @@ skipped) is printed and kept in `import_batch.account`; every file read has an
 | `inventory` | SHA-256 of its rows | where it came from (read at run start, or reconstructed at import), manifest and metadata hashes, registry (lens build) | never |
 | `inventory_case`, `inventory_promise` | inventory and case; inventory, promise, case, role | every case of the inventory with its definition; which cases each promise rests on, in which role | never |
 | `import_batch`, `import_file` | SHA-256 of what was read; batch and path | an import: directory, purpose, revision, note, account; every file read and what became of it | never |
-| `run` | `run_id` | project, source, environment, inventory, lens version and build, command and arguments as typed, selection, purpose, provenance, parent, import, host, pid, boot id, process start, times, status, error, source check, store time, seal | status, end, error, source check, store time and seal, while `running` |
-| `run_item` | run, case | every case of the inventory: definition, disposition (`selected`, `not_selected`) and why, producer, state | state, while `running` |
+| `run` | `run_id` | project, source, environment, inventory, lens version and build, command and arguments as typed, selection, kind (`full`, `partial`; step 2) and plan digest (step 2), purpose, provenance, parent, import, host, pid, boot id, process start, times, status, error, source check, store time, seal | status, end, error, source check, store time and seal, while `running` |
+| `run_item` | run, case | every case of the inventory: definition, disposition (`selected`, `not_selected`) and why, role (`control` for a selected case measured as a declared control; step 2), producer, state | state, while `running` |
 | `producer_run` | run, ordinal | each producer as `measure_run.json` records it | while `running` |
 | `run_phase` | run, ordinal | every span of the run record, flattened with its parent's ordinal | while `running` |
 | `condition` | run, scope, subject, boundary | machine conditions, hash control and quality before and after a producer (and, later, a launch) | while `running` |
@@ -176,7 +176,7 @@ skipped) is printed and kept in `import_batch.account`; every file read has an
 | `baseline` | `baseline_id` | an accepted baseline pointing at a run; at most one current per project and name | `superseded_by`, once |
 | `comparison`, `comparison_item` | id; id, case, metric | a comparison of two runs and its per-case results | never |
 
-Views: `run_overview` (one line per run), `phase_time` (exclusive seconds
+Views: `run_overview` (one line per run, with its kind and its selected and control cases since step 2), `phase_time` (exclusive seconds
 per span kind and run), `promise_history` (each promise's outcome over runs).
 
 ## What Turso 0.8.3 supports (tests/turso_spike.rs)
@@ -204,3 +204,20 @@ per span kind and run), `promise_history` (each promise's outcome over runs).
   `PRAGMA query_only`, never through a read-only open, for the same reason.
 - A busy store names the processes that have it open, from `/proc`; this is
   best effort and never decides anything.
+
+## Schema steps
+
+1. The tables above.
+2. What a run selected (`src/store/schema/v2.sql`): `run.kind` (`full` or
+   `partial`, derived from the selection, never typed), `run.plan_digest`
+   (the SHA-256 of the resolved selection that `splens plan` prints) and
+   `run_item.role` (`control`). Triggers refuse any other kind and a control
+   role on a case that is not selected; `run_overview` is recreated with the
+   new columns. Runs written before the step, and imported runs, leave the
+   columns NULL. Additive only: a store at step 1 gains it on its next
+   writable open (`measure`, `db init`, `db import`).
+
+A store that lacks a later additive step is read as it is by the reading
+commands (`db query`, `db runs`, `db info`, `db check`, `db export`) and by
+`splens plan`'s history, which uses step 1's columns only; it is never
+extended by a read.

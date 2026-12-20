@@ -1,6 +1,7 @@
 pub mod capacity_report;
 pub mod measure_run;
 pub mod performance_review;
+pub mod selection_plan;
 
 use anyhow::Result;
 use serde_json::json;
@@ -48,6 +49,12 @@ pub(crate) fn export_schemas(output: &Path) -> Result<()> {
             serde_json::to_value(schemars::schema_for!(
                 capacity_report::CapacityReportArtifact
             ))?,
+        ),
+        (
+            selection_plan::SCHEMA_ID,
+            selection_plan::SCHEMA_FILE,
+            "splens plan --json; measure_run.json selection",
+            serde_json::to_value(schemars::schema_for!(selection_plan::SelectionPlan))?,
         ),
     ];
     for (_, file, _, schema) in &schemas {

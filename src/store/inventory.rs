@@ -145,7 +145,7 @@ fn criterion_cases(
                     .as_str()
                     .map_or_else(|| parameter.to_string(), str::to_owned);
                 let definition = json!({"kind": "criterion", "suite": suite, "group": group,
-                    "parameter": parameter, "metadata": meta, "policy": policy});
+                    "parameter": parameter, "metadata": crate::selection::marks::without(&meta), "policy": policy});
                 cases.push(CaseDef {
                     case_id: format!("criterion/{group}/{parameter}"),
                     kind: "criterion",
@@ -191,7 +191,7 @@ fn budget_cases(manifest: &Value, policy: &str) -> Vec<CaseDef> {
                     entry["unit"].as_str().map(str::to_owned),
                 ),
             };
-            let definition = json!({"kind": kind, "id": id, "entry": entry, "policy": policy});
+            let definition = json!({"kind": kind, "id": id, "entry": crate::selection::marks::without(entry), "policy": policy});
             cases.push(CaseDef {
                 case_id: format!("{kind}/{id}"),
                 kind: static_kind(kind),

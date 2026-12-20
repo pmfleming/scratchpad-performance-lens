@@ -1,4 +1,5 @@
 mod coverage;
+pub(crate) mod dependencies;
 mod evidence;
 mod health;
 mod inventory;
@@ -40,58 +41,16 @@ pub use inventory::validate as validate_registry;
 use registry::{probe_classes, promised_scale_payload, review_scenarios, ReviewScenario};
 use serde_json::{json, Value};
 
-/// What each promise rests on, as `(promise, role, kind, key)`: role is
-/// `benchmark`, `capacity`, `resource` or `scale:<target>`, kind is
-/// `benchmark` (a probe measurement key or a Criterion group),
-/// `capacity_budgets` or `resource_budgets`. For the run store's inventory.
+/// What each promise rests on, as `(promise, role, kind, key)`; see
+/// [`dependencies::references`]. For the run store's inventory.
 pub(crate) fn registry_references() -> Vec<(&'static str, String, &'static str, &'static str)> {
-    let mut references = Vec::new();
-    for promise in review_scenarios() {
-        let mut add = |role: String, kind, keys: &[&'static str]| {
-            for key in keys {
-                references.push((promise.id, role.clone(), kind, *key));
-            }
-        };
-        add("benchmark".into(), "benchmark", promise.benchmark_keys);
-        add(
-            "capacity".into(),
-            "capacity_budgets",
-            promise.capacity_scenarios,
-        );
-        add(
-            "resource".into(),
-            "resource_budgets",
-            promise.resource_scenarios,
-        );
-        for target in promise.scale_targets {
-            let role = format!("scale:{}", target.id);
-            add(role.clone(), "capacity_budgets", target.capacity_scenarios);
-            add(role, "resource_budgets", target.resource_scenarios);
-        }
-    }
-    references
+    dependencies::references()
 }
 
 /// Both coverage and scale dependencies participate in a promise-focused run.
 pub(crate) fn required_probe_scenarios(capacity: bool) -> std::collections::BTreeSet<&'static str> {
-    let mut ids = std::collections::BTreeSet::new();
-    for promise in review_scenarios() {
-        ids.extend(if capacity {
-            promise.capacity_scenarios
-        } else {
-            promise.resource_scenarios
-        });
-        for target in promise.scale_targets {
-            ids.extend(if capacity {
-                target.capacity_scenarios
-            } else {
-                target.resource_scenarios
-            });
-        }
-    }
-    ids
+    dependencies::probe_scenarios(capacity)
 }
-
 pub fn performance_review(config: &LensConfig, _options: MeasureOptions) -> Result<()> {
     let inputs = AnalysisInputs::new(config);
     let slowspots = inputs.read("slowspots.json", json!([]));
@@ -346,13 +305,9 @@ fn frame_rows(payload: &Value) -> Vec<Value> {
                 "invalid"
             });
             // Wheel-scroll is not the same family as component scroll benchmarks.
-            if matches!(
-                key,
-                "ui_render_frame_120hz"
-                    | "editor_scroll_frame_120hz"
-                    | "editor_scroll_event_to_tessellation"
-            ) {
-                row["promise_scenarios"] = json!(["large_files"]);
+            let (promise, keys) = dependencies::FRAME_PROMISE;
+            if keys.contains(&key) {
+                row["promise_scenarios"] = json!([promise]);
             }
             row
         })

@@ -9,6 +9,7 @@ use serde_json::json;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+mod plan;
 mod run_report;
 mod run_store;
 
@@ -189,6 +190,9 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     Measure(MeasureArgs),
+    /// Show what a measure run would select, build and launch, and how long it
+    /// should take; nothing is built or measured.
+    Plan(plan::PlanArgs),
     /// The run store: where every measure run and imported result directory is kept.
     Db(crate::store::cli::DbArgs),
     /// Run a command under the machine lock: exclusive (timing) unless --shared
@@ -320,6 +324,7 @@ pub fn run_cli() -> Result<()> {
             std::process::exit(code)
         }
         Command::Measure(args) => measure(args),
+        Command::Plan(args) => plan::exit_on_usage(plan::run(args)),
         Command::Db(args) => crate::store::cli::run(args),
         Command::Catalog(args) => catalog(args),
         Command::Telemetry(args) => telemetry(args),

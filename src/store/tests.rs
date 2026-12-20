@@ -73,7 +73,7 @@ fn a_new_store_records_its_step_and_checks_intact() -> Result<()> {
     let again = Store::open(&path)?;
     assert_eq!(
         again.integer("SELECT COUNT(*) FROM store_schema", Vec::new())?,
-        1
+        schema::STEPS.len() as i64
     );
     let info = check::info(&again)?.join("\n");
     assert!(info.contains("schema step 1:"), "{info}");
@@ -106,7 +106,7 @@ fn another_database_is_refused_and_left_as_it_is() -> Result<()> {
 }
 
 const EXTRA: schema::Step = schema::Step {
-    version: 2,
+    version: 3,
     sql: "CREATE TABLE note(note_id TEXT PRIMARY KEY) STRICT; ALTER TABLE run ADD COLUMN remark TEXT;",
 };
 
@@ -119,10 +119,10 @@ fn an_additive_step_is_applied_in_place_and_recorded() -> Result<()> {
         let store = Store::open(&path)?;
         insert_run(&store, "done", "completed", &host)?;
     }
-    let steps = [schema::STEPS[0], EXTRA];
+    let steps = [schema::STEPS[0], schema::STEPS[1], EXTRA];
     let extended = Store::open_steps(&path, &steps, true)?;
-    assert_eq!(extended.applied.len(), 2);
-    assert_eq!(extended.applied[1].checksum, EXTRA.checksum());
+    assert_eq!(extended.applied.len(), 3);
+    assert_eq!(extended.applied[2].checksum, EXTRA.checksum());
     assert_eq!(
         extended.integer(
             "SELECT COUNT(*) FROM run WHERE run_id = 'done' AND remark IS NULL",
@@ -139,7 +139,7 @@ fn an_additive_step_is_applied_in_place_and_recorded() -> Result<()> {
 fn a_newer_store_is_read_but_never_written() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("perf.db");
-    Store::open_steps(&path, &[schema::STEPS[0], EXTRA], true)?;
+    Store::open_steps(&path, &[schema::STEPS[0], schema::STEPS[1], EXTRA], true)?;
     let refused = Store::open(&path).err().unwrap().to_string();
     assert!(refused.contains("newer splens"), "{refused}");
     let read = Store::open_existing(&path)?;
@@ -243,10 +243,13 @@ fn steps_that_would_rewrite_history_are_refused_until_a_migration_exists() -> Re
         sql: "CREATE TABLE run(run_id TEXT PRIMARY KEY) STRICT;",
     };
     let dropping = schema::Step {
-        version: 2,
+        version: 3,
         sql: "DROP TABLE comparison_item;",
     };
-    for steps in [vec![changed], vec![schema::STEPS[0], dropping]] {
+    for steps in [
+        vec![changed],
+        vec![schema::STEPS[0], schema::STEPS[1], dropping],
+    ] {
         let refused = Store::open_steps(&path, &steps, true)
             .err()
             .map(|error| error.to_string());
@@ -282,7 +285,7 @@ fn processes_creating_the_same_store_at_once_all_succeed() -> Result<()> {
     let store = Store::open(&path)?;
     assert_eq!(
         store.integer("SELECT COUNT(*) FROM store_schema", Vec::new())?,
-        1
+        schema::STEPS.len() as i64
     );
     Ok(())
 }

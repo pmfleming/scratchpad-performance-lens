@@ -34,6 +34,16 @@ pub(crate) struct Start<'a> {
     pub(crate) used: Vec<Used>,
     pub(crate) scenarios: &'a [String],
     pub(crate) started_at: f64,
+    /// The run's id and resolved selection, when the run resolved one.
+    pub(crate) planned: Option<Planned>,
+}
+
+/// A run's selection as resolved before it measures.
+pub(crate) struct Planned {
+    pub(crate) run_id: String,
+    pub(crate) kind: &'static str,
+    pub(crate) digest: String,
+    pub(crate) dispositions: Vec<super::record::Disposition>,
 }
 
 /// What the writer has written so far.
@@ -74,7 +84,10 @@ impl RunWriter {
             store: None,
             path: start.database.clone(),
             state: State {
-                run_id: run_id(start.started_at, host.pid),
+                run_id: start.planned.as_ref().map_or_else(
+                    || run_id(start.started_at, host.pid),
+                    |planned| planned.run_id.clone(),
+                ),
                 project_root: start.config.project_root.clone(),
                 output_dir: start.config.output_dir.clone(),
                 ..State::default()
@@ -261,10 +274,17 @@ fn start_run(
             import_id: None,
             host: host.clone(),
             started_at: start.started_at,
+            selected: start
+                .planned
+                .as_ref()
+                .map(|planned| (planned.kind, planned.digest.clone())),
         },
     )?;
     if let Some(inventory) = inventory {
-        let dispositions = super::selection::dispositions(inventory, &start.used, start.scenarios);
+        let dispositions = match &start.planned {
+            Some(planned) => planned.dispositions.clone(),
+            None => super::selection::dispositions(inventory, &start.used, start.scenarios),
+        };
         record::items(store, &state.run_id, inventory, &dispositions)?;
     }
     Ok(())

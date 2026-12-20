@@ -10,6 +10,7 @@ mod process;
 mod producers;
 mod provenance;
 mod scoped;
+mod selection;
 mod session_tools;
 mod shared;
 mod store;
