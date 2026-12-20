@@ -5,10 +5,15 @@ use std::process::{Command, Output};
 /// Runs `bin` with a machine lock of its own, so that a test neither waits
 /// for nor blocks the real one.
 fn run(bin: &str, root: &Path, args: &[&str]) -> Output {
+    run_locking_in(bin, root, args, &lock_directory())
+}
+
+/// [`run`] with the machine lock in `directory`.
+fn run_locking_in(bin: &str, root: &Path, args: &[&str], directory: &Path) -> Output {
     Command::new(bin)
         .args(args)
         .current_dir(root)
-        .env("XDG_RUNTIME_DIR", lock_directory())
+        .env("XDG_RUNTIME_DIR", directory)
         .env_remove("SPLENS_MACHINE_LOCK")
         .output()
         .expect("lens should run")
@@ -249,7 +254,10 @@ fn lock_runs_a_command_under_the_machine_lock_without_taking_it_twice() {
 #[test]
 fn a_busy_lock_is_waited_for_within_a_bound_that_names_the_holder() {
     let root = tempfile::tempdir().unwrap();
-    let path = lock_directory().join("splens/machine.lock");
+    // A lock file of its own: this process holds it, and every other test
+    // in this binary would see its own ancestor holding the lock.
+    let directory = lock_directory().join("busy");
+    let path = directory.join("splens/machine.lock");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let file = std::fs::OpenOptions::new()
         .write(true)
@@ -260,13 +268,19 @@ fn a_busy_lock_is_waited_for_within_a_bound_that_names_the_holder() {
     file.lock_shared().unwrap();
     let bin = env!("CARGO_BIN_EXE_splens");
     // Shared holders share; an exclusive request waits, then names the holder.
-    assert!(run(bin, root.path(), &["lock", "--shared", "--", "true"])
-        .status
-        .success());
-    let output = run(
+    assert!(run_locking_in(
+        bin,
+        root.path(),
+        &["lock", "--shared", "--", "true"],
+        &directory
+    )
+    .status
+    .success());
+    let output = run_locking_in(
         bin,
         root.path(),
         &["lock", "--wait-secs", "1", "--", "true"],
+        &directory,
     );
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
