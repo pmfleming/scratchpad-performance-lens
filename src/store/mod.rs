@@ -37,6 +37,9 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a write waits for another process's transaction.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Held while this process creates a new store file.
+static CREATING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Lowercase hexadecimal SHA-256 of `bytes`.
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
@@ -124,6 +127,15 @@ impl Store {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("creating {}", parent.display()))?;
         }
+        // Turso 0.8.3 can panic (`allocate_page1`) when two threads of one
+        // process initialise the same new file at once; a new store is
+        // created by one thread of a process at a time. Other processes
+        // are covered by the write transaction the steps are applied in.
+        let _creating = (!path.exists()).then(|| {
+            CREATING
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
         let (database, connection) = connect(path)?;
         let mut store = Self {
             connection,
