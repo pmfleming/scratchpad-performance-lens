@@ -41,6 +41,7 @@ pub(crate) struct Start<'a> {
 struct State {
     run_id: String,
     project_root: PathBuf,
+    project_id: String,
     output_dir: PathBuf,
     source_bound: bool,
     source_id: Option<String>,
@@ -239,6 +240,7 @@ fn start_run(
     inventory: Option<&Inventory>,
 ) -> Result<()> {
     let identity = super::project::identify(&start.config.project_root);
+    state.project_id = identity.project_id.clone();
     record::project(store, &identity, &start.config.project_name)?;
     let inventory_id = inventory
         .map(|inventory| record::inventory(store, inventory))
@@ -276,8 +278,7 @@ fn bind_source(store: &Store, state: &mut State) -> Result<()> {
     }
     state.source_bound = true;
     let context = crate::provenance::context(&state.project_root);
-    let project_id = super::project::identify(&state.project_root).project_id;
-    let source_id = record::source(store, &project_id, &context)?;
+    let source_id = record::source(store, &state.project_id, &context)?;
     let env_id = record::environment(store, &context)?;
     store.execute(
         "UPDATE run SET source_id = ?2, env_id = ?3 WHERE run_id = ?1 AND status = 'running'",

@@ -288,8 +288,19 @@ impl Store {
     }
 
     /// Runs one statement with positional parameters.
+    /// Row writes reuse their prepared statement from the connection's cache:
+    /// a run writes thousands of rows with a few dozen statements.
     pub(crate) fn execute(&self, sql: &str, parameters: Vec<Value>) -> Result<u64> {
-        block_on(self.connection.execute(sql, parameters)).with_context(|| format!("store: {sql}"))
+        let row_write = sql.starts_with("INSERT") || sql.starts_with("UPDATE");
+        block_on(async {
+            if row_write {
+                let mut statement = self.connection.prepare_cached(sql).await?;
+                statement.execute(parameters).await
+            } else {
+                self.connection.execute(sql, parameters).await
+            }
+        })
+        .with_context(|| format!("store: {sql}"))
     }
 
     /// Every row of a query, as raw values.
